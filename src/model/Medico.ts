@@ -1,7 +1,3 @@
-import { DatabaseModel } from "./DatabaseModel.js"; // Importa a classe de conexão
-import { type MedicoDTO } from "../interface/MedicoDTO.js"; // Importa a interface DTO do Médico
-
-const database = new DatabaseModel().pool; // Inicializa o pool
 
 class Medico {
     private idMedico: number = 0;
@@ -23,7 +19,7 @@ class Medico {
         this.crm = _crm;
         this.especialidade = _especialidade;
         this.valorConsulta = _valorConsulta;
-        this.situacao = _situacao || false; // Opcional
+        this.situacao = _situacao ?? true; // Opcional (padrão: ativo)
     }
 
     // Métodos GET e SET (Encapsulamento)

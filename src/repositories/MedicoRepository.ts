@@ -1,136 +1,76 @@
 import { type MedicoDTO } from "../interface/MedicoDTO.js";
-import { DatabaseModel } from "../model/DatabaseModel.js";
+import { pool as database } from "../model/DatabaseModel.js";
 import Medico from "../model/Medico.js";
 
-const database = new DatabaseModel().pool;
+/**
+ * Converte uma linha da view vw_medicos em um objeto Medico.
+ */
+function linhaParaMedico(linha: any): Medico {
+    const medico = new Medico(
+        linha.nome,
+        linha.crm,
+        linha.especialidade,
+        Number(linha.valor_consulta),
+        linha.situacao
+    );
+    medico.setIdMedico(linha.id_medico);
+    return medico;
+}
 
+/**
+ * Acesso ao banco de dados para Médico.
+ * Os erros sobem até o middleware central de erros.
+ */
 export class MedicoRepository {
-     static async cadastrarMedico(MedicoRepository: MedicoDTO): Promise<boolean> {
-        try {
-            const queryInsertMedico = `CALL sp_cadastrar_medico($1, $2, $3, $4);`;
-
-            const respostaBD = await database.query(queryInsertMedico, [
-                MedicoRepository.nome.toUpperCase(),
-                MedicoRepository.crm,
-                MedicoRepository.especialidade,
-                MedicoRepository.valorConsulta
-            ]);
-
-            console.info(`Medico cadastrado com sucesso. ${respostaBD.command}`);
-            return true;
-        } catch (error) {
-            console.error(`Erro na consulta ao banco de dados. ${error}`);
-            return false;
-        }
+    static async cadastrarMedico(medico: MedicoDTO): Promise<void> {
+        await database.query(`CALL sp_cadastrar_medico($1, $2, $3, $4);`, [
+            medico.nome,
+            medico.crm,
+            medico.especialidade,
+            medico.valorConsulta
+        ]);
     }
 
-    // Lista todos os Médicos em ordem alfabética (Regra da Sprint 04)
-    static async listarMedicos(): Promise<Array<Medico> | null> {
-        try {
-            let listaMedicos: Array<Medico> = [];
-            // Regra da Sprint: Ordem Alfabética para entidades principais
-            const querySelectMedicos = `SELECT * FROM vw_medicos ORDER BY nome ASC;`;
-            const respostaBD = await database.query(querySelectMedicos);
-
-            respostaBD.rows.forEach((medicoBD: any) => {
-                const novo = new Medico(
-                    medicoBD.nome,
-                    medicoBD.crm,
-                    medicoBD.especialidade,
-                    medicoBD.valor_consulta,
-                    medicoBD.situacao
-                );
-
-                novo.setIdMedico(medicoBD.id_medico);
-                listaMedicos.push(novo);
-            });
-
-            return listaMedicos;
-        } catch (error) {
-            console.error(`Erro ao listar médicos: ${error}`);
-            return null;
-        }
+    // Lista todos os Médicos ativos em ordem alfabética (Regra da Sprint 04)
+    static async listarMedicos(): Promise<Array<Medico>> {
+        const respostaBD = await database.query(`SELECT * FROM vw_medicos ORDER BY nome ASC;`);
+        return respostaBD.rows.map(linhaParaMedico);
     }
 
-    // Lista um médico pelo ID
+    // Busca um médico ativo pelo ID (null se não existir)
     static async listarMedico(idMedico: number): Promise<Medico | null> {
-        try {
-            const querySelectMedico = `SELECT * FROM vw_medicos WHERE id_medico=$1;`;
-
-            const respostaBD = await database.query(querySelectMedico, [idMedico]);
-
-            const novoMedico: Medico = new Medico(
-                respostaBD.rows[0].nome,
-                respostaBD.rows[0].crm,
-                respostaBD.rows[0].especialidade,
-                respostaBD.rows[0].valor_consulta,
-                respostaBD.rows[0].situacao
-            );
-
-            novoMedico.setIdMedico(respostaBD.rows[0].id_medico);
-            novoMedico.setSituacao(respostaBD.rows[0].situacao);
-
-            return novoMedico;
-        } catch (error) {
-            console.error(`Erro ao buscar médico no banco de dados. ${error}`);
-            return null;
-        }
+        const respostaBD = await database.query(`SELECT * FROM vw_medicos WHERE id_medico = $1;`, [idMedico]);
+        return respostaBD.rows[0] ? linhaParaMedico(respostaBD.rows[0]) : null;
     }
 
+    static async existe(idMedico: number): Promise<boolean> {
+        const resposta = await database.query(
+            `SELECT 1 FROM medico WHERE id_medico = $1 AND situacao = TRUE;`,
+            [idMedico]
+        );
+        return (resposta.rowCount ?? 0) > 0;
+    }
+
+    // Desativa (exclusão lógica). Retorna false se o médico não existir.
     static async deletarMedico(idMedico: number): Promise<boolean> {
-        try {
-            const queryDeleteMedico = `CALL sp_deletar_medico($1);`;
-
-            const respostaBD = await database.query(queryDeleteMedico, [idMedico]);
-
-            if(respostaBD.rowCount != 0) {
-                console.info(`Medico removido com sucesso`);
-                return true;
-            }
-
-            return false;
-        } catch (error) {
-            console.error(`Erro ao remover Medico do banco de dados. ${error}`);
-            return false;
-        }
+        if (!(await MedicoRepository.existe(idMedico))) return false;
+        await database.query(`CALL sp_deletar_medico($1);`, [idMedico]);
+        return true;
     }
+
+    // Atualiza os dados. Retorna false se o médico não existir.
     static async atualizarMedico(medico: Medico): Promise<boolean> {
-    let conexao: any;
+        if (!(await MedicoRepository.existe(medico.getIdMedico()))) return false;
 
-    try {
-        conexao = await database.connect(); 
-
-        const sql = `CALL sp_atualizar_medico($1, $2, $3, $4, $5);`;
-
-        const valores = [
+        await database.query(`CALL sp_atualizar_medico($1, $2, $3, $4, $5);`, [
             medico.getIdMedico(),
             medico.getNome(),
             medico.getCrm(),
             medico.getEspecialidade(),
             medico.getValorConsulta()
-        ];
-
-        const medicoExistente = await conexao.query(
-            `SELECT 1 FROM medico WHERE id_medico = $1 AND situacao = TRUE`,
-            [medico.getIdMedico()]
-        );
-
-        if (medicoExistente.rowCount === 0) {
-            return false;
-        }
-
-        await conexao.query(sql, valores);
-
+        ]);
         return true;
-
-    } catch (error) {
-        console.error(`[MODEL ERROR]: Falha ao atualizar médico: ${error}`);
-        throw error;
-    } finally {
-        if (conexao) {
-            conexao.release();
-        }
-                 }
-         }
+    }
 }
+
 export default MedicoRepository;

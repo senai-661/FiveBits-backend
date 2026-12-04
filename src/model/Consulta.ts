@@ -1,13 +1,9 @@
-import { DatabaseModel } from "./DatabaseModel.js"; // Importa a classe de conexão
-import type { ConsultaDTO } from "../interface/ConsultaDTO.js"; // Importa a interface DTO da consulta
-
-const database = new DatabaseModel().pool; // Inicializa o pool
 
 class Consulta {
     private idConsulta: number = 0;
     private idPaciente: number = 0;
     private idMedico: number = 0;
-    private dataHora: Date;
+    private dataHora: Date | undefined; // undefined = não alterar (na atualização)
     private status: string;
     private modalidade: string;
     private triagemSintomas: string;
@@ -15,7 +11,7 @@ class Consulta {
 
     // Constructor da Classe Consulta
     constructor(
-        _dataHora: Date,
+        _dataHora: Date | undefined,
         _modalidade: string,
         _triagemSintomas: string,
         _idPaciente?: number, // ? = Opcional
@@ -29,7 +25,7 @@ class Consulta {
         this.status = _status || ""; // Opcional
         this.modalidade = _modalidade;
         this.triagemSintomas = _triagemSintomas;
-        this.situacao = _situacao || false; // Opcional
+        this.situacao = _situacao ?? true; // Opcional (padrão: ativo)
     }
 
     // Métodos GET e SET (Encapsulamento)
@@ -54,7 +50,7 @@ class Consulta {
         this.idMedico = _idMedico;
     }
 
-    public getDataHora(): Date {
+    public getDataHora(): Date | undefined {
         return this.dataHora;
     }
     public setDataHora(_dataHora: Date): void {

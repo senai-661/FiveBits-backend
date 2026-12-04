@@ -1,164 +1,121 @@
 import type { Request, Response } from "express";
-import ConsultaRepository from "../repositories/ConsultaRepository.js"; // Importa o model da consulta
-import type { ConsultaDTO } from "../interface/ConsultaDTO.js"; // Importa a interface DTO da consulta
+import ConsultaRepository from "../repositories/ConsultaRepository.js";
 import Consulta from "../model/Consulta.js";
+import { AppError } from "../errors/AppError.js";
+import { lerId } from "../utils/http.js";
 
 /**
- * Classe responsável por receber a requisição de Consulta, 
+ * Formato aceito no corpo de POST e PUT.
+ * idPaciente/idMedico podem vir "achatados" ou dentro de paciente/medico
+ * (formato antigo do front), para não quebrar quem já usa a API.
+ */
+interface CorpoConsulta {
+    idPaciente?: number;
+    idMedico?: number;
+    paciente?: { idPaciente?: number };
+    medico?: { idMedico?: number };
+    dataHora?: string;
+    status?: string;
+    modalidade?: string;
+    triagemSintomas?: string;
+}
+
+function lerDataHora(valor: string | undefined): Date | undefined {
+    if (!valor) return undefined;
+    const data = new Date(valor);
+    if (Number.isNaN(data.getTime())) {
+        throw new AppError(400, "Data/hora inválida.");
+    }
+    return data;
+}
+
+/**
+ * Classe responsável por receber a requisição de Consulta,
  * processar essa requisição e devolver a resposta adequada.
- * Removido o "extends Consulta" para garantir o princípio de Responsabilidade Única (SRP).
+ * Erros são tratados pelo middleware central (ErrorHandler).
  */
 class ConsultaController {
 
-    /**
-     * Faz a chamada ao modelo para obter a lista de Consultas e devolve ao cliente.
-     * @param req Requisição do cliente
-     * @param res Resposta do servidor
-     * @returns (200) Lista de todas as Consultas
-     * @returns (500) Erro na consulta ao banco de dados
-     */
+    /** GET /api/consultas — (200) lista de consultas */
     static async todos(req: Request, res: Response): Promise<Response> {
-        try {
-            // Chama o método estático listarConsultas do Model
-            const listarConsultas: Array<ConsultaDTO> | null = await ConsultaRepository.listarConsultas();
-
-            return res.status(200).json(listarConsultas);
-        } catch (error) {
-            console.error(`Erro ao consultar modelo: ${error}`);
-            return res.status(500).json({ mensagem: "Não foi possível acessar a lista de Consultas." });
-        }
+        const consultas = await ConsultaRepository.listarConsultas();
+        return res.status(200).json(consultas);
     }
 
-    /**
-     * Faz a chamada ao modelo para inserir uma nova Consulta.
-     * @param req Requisição do cliente contendo o corpo (body) com os dados
-     * @param res Resposta do servidor
-     * @returns (201) Mensagem de sucesso no cadastro
-     * @returns (400) Erro nos dados enviados ou falha no cadastro
-     * @returns (500) Erro interno no processamento do modelo
-     */
+    /** POST /api/consultas — (201) agendada | (400) dados inválidos | (409) conflito de horário */
     static async novo(req: Request, res: Response): Promise<Response> {
-        try {
-            const dadosRecebidosConsulta: ConsultaDTO = req.body;
+        const corpo: CorpoConsulta = req.body ?? {};
+        const idPaciente = Number(corpo.idPaciente ?? corpo.paciente?.idPaciente);
+        const idMedico = Number(corpo.idMedico ?? corpo.medico?.idMedico);
+        const dataHora = lerDataHora(corpo.dataHora);
 
-            // Chama o método estático do Model
-            const respostaModelo = await ConsultaRepository.cadastrarConsulta(dadosRecebidosConsulta);
-
-            if (respostaModelo) {
-                return res.status(201).json({ mensagem: "Consulta cadastrada com sucesso." });
-            } else {
-                return res.status(400).json({ mensagem: "Erro ao cadastrar consulta. Verifique os dados." });
-            }
-        } catch (error) {
-            console.error(`Erro no processamento do modelo: ${error}`);
-            return res.status(500).json({ mensagem: "Não foi possível inserir a consulta devido a um erro interno." });
+        if (!idPaciente || !idMedico || !dataHora || !corpo.triagemSintomas) {
+            throw new AppError(400, "Paciente, médico, data/hora e triagem são obrigatórios para agendar a consulta.");
         }
+
+        const consulta = new Consulta(
+            dataHora,
+            corpo.modalidade ?? 'Pessoalmente',
+            corpo.triagemSintomas,
+            idPaciente,
+            idMedico,
+            corpo.status ?? 'Pendente'
+        );
+
+        await ConsultaRepository.cadastrarConsulta(consulta);
+        return res.status(201).json({ mensagem: "Consulta agendada com sucesso." });
     }
 
-    /**
-     * Faz a chamada ao modelo para obter uma consulta pelo ID.
-     * @param req Requisição do cliente
-     * @param res Resposta do servidor
-     * @returns (200) Objeto consulta
-     * @returns (500) Erro na consulta ao banco de dados
-     */
+    /** GET /api/consultas/:idConsulta — (200) consulta | (404) não encontrada */
     static async consulta(req: Request, res: Response): Promise<Response> {
-        try {
-            const idConsulta: number = parseInt(req.params.idConsulta as string);
+        const idConsulta = lerId(req.params.idConsulta, "da consulta");
 
-            // Chama o método estático do Model
-            const respostaModelo = await ConsultaRepository.listarConsulta(idConsulta);
-            return res.status(200).json(respostaModelo);
-        } catch (error) {
-            console.error(`Erro no modelo: ${error}`);
-            return res.status(500).json({ mensagem: "Não foi possível obter informação da consulta." });
+        const consulta = await ConsultaRepository.listarConsulta(idConsulta);
+        if (!consulta) {
+            throw new AppError(404, "Consulta não encontrada.");
         }
+
+        return res.status(200).json(consulta);
     }
 
-    /**
-     * Remove (logicamente) uma consulta.
-     * @param req Objeto de requisição HTTP com o ID da consulta.
-     * @param res Objeto de resposta HTTP.
-     */
+    /** DELETE /api/consultas/:idConsulta — cancela a consulta */
     static async remover(req: Request, res: Response): Promise<Response> {
-        try {
-            const idConsulta = parseInt(req.params.idConsulta as string);
+        const idConsulta = lerId(req.params.idConsulta, "da consulta");
 
-            const result = await ConsultaRepository.deletarConsulta(idConsulta);
-
-            if (result) {
-                return res.status(200).json({ mensagem: 'Consulta removida com sucesso.' });
-            } else {
-                return res.status(404).json({ mensagem: 'Consulta não encontrada para exclusão.' });
-            }
-        } catch (error) {
-            console.error(`Erro ao remover Consulta: ${error}`);
-            return res.status(500).json({ mensagem: 'Erro ao remover Consulta.' });
+        const cancelada = await ConsultaRepository.deletarConsulta(idConsulta);
+        if (!cancelada) {
+            throw new AppError(404, "Consulta não encontrada para cancelamento.");
         }
+
+        return res.status(200).json({ mensagem: "Consulta cancelada com sucesso." });
     }
 
     /**
-     * Atualiza os dados de uma consulta.
-     * @param req Objeto de requisição HTTP.
-     * @param res Objeto de resposta HTTP.
+     * PUT /api/consultas/:idConsulta
+     * O paciente da consulta não pode ser trocado: só médico, data/hora, modalidade,
+     * triagem e status (respeitando as regras de status da procedure).
      */
     static async atualizar(req: Request, res: Response): Promise<Response> {
-        try {
-            // 1. Validação do ID da Consulta via URL
-            const idConsulta = Number(req.params.idConsulta ?? req.params.id);
+        const idConsulta = lerId(req.params.idConsulta, "da consulta");
+        const corpo: CorpoConsulta = req.body ?? {};
+        const idMedico = Number(corpo.idMedico ?? corpo.medico?.idMedico) || undefined;
 
-            if (isNaN(idConsulta)) {
-                return res.status(400).json({ 
-                    mensagem: "ID da consulta inválido." 
-                });
-            }
+        const consulta = new Consulta(
+            lerDataHora(corpo.dataHora),
+            corpo.modalidade ?? "",
+            corpo.triagemSintomas ?? "",
+            undefined,
+            idMedico,
+            corpo.status
+        );
+        consulta.setIdConsulta(idConsulta);
 
-            // 2. Extração de dados
-            const corpo = req.body as ConsultaDTO & {
-                idPaciente?: number;
-                idMedico?: number;
-            };
-            const idPaciente = corpo.idPaciente ?? corpo.paciente?.idPaciente;
-            const idMedico = corpo.idMedico ?? corpo.medico?.idMedico;
-            const { dataHora, status, modalidade, triagemSintomas, situacao } = corpo;
-
-            // 3. Validação de Campos Obrigatórios
-            if (!dataHora || !modalidade || !triagemSintomas || !idPaciente || !idMedico) {
-                return res.status(400).json({ 
-                    mensagem: "ID do paciente, ID do médico, data/hora, modalidade e triagem são obrigatórios para atualizar a consulta." 
-                });
-            }
-
-            // 4. Instanciação
-            const consultaAtualizada = new Consulta(
-                dataHora ? new Date(dataHora) : new Date(),
-                modalidade,
-                triagemSintomas,
-                idPaciente,
-                idMedico,
-                status ?? 'Pendente',
-                situacao ?? true
-            );
-            
-            // Atribuição do ID usando os Setters Nativos definidos na refatoração anterior
-            consultaAtualizada.setIdConsulta(idConsulta);
-
-            // 5. Persistência chamando o Model
-            const result = await ConsultaRepository.atualizarConsulta(consultaAtualizada);
-
-            // 6. Resposta
-            if (result) {
-                return res.status(200).json({ mensagem: "Consulta atualizada com sucesso." });
-            }
-
-            return res.status(404).json({ mensagem: "Consulta não encontrada para atualização." });
-
-        } catch (error) {
-            console.error(`[ERRO NA ATUALIZAÇÃO DE CONSULTA]: ${error}`);
-            return res.status(500).json({ 
-                mensagem: "Erro interno ao atualizar os dados da consulta." 
-            });
+        const atualizada = await ConsultaRepository.atualizarConsulta(consulta);
+        if (!atualizada) {
+            throw new AppError(404, "Consulta não encontrada para atualização.");
         }
+
+        return res.status(200).json({ mensagem: "Consulta atualizada com sucesso." });
     }
 }
 

@@ -4,14 +4,14 @@ class Paciente {
     private nome: string;
     private cpf: string;
     private telefone: string;
-    private dataNascimento: Date;
+    private dataNascimento: string; // formato AAAA-MM-DD
     private situacao: boolean = true;
 
     // Constructor da Classe Paciente
     constructor(
         _nome: string,
         _cpf: string,
-        _dataNascimento: Date,
+        _dataNascimento: string,
         _telefone?: string, // ? = Opcional
         _situacao?: boolean // ? = Opcional
     ) {
@@ -19,7 +19,7 @@ class Paciente {
         this.cpf = _cpf;
         this.telefone = _telefone || ""; // Opcional
         this.dataNascimento = _dataNascimento;
-        this.situacao = _situacao || false; // Opcional
+        this.situacao = _situacao ?? true; // Opcional (padrão: ativo)
     }
 
     // Métodos GET e SET (Encapsulamento)
@@ -51,10 +51,10 @@ class Paciente {
         this.telefone = _telefone;
     }
 
-    public getDataNascimento(): Date {
+    public getDataNascimento(): string {
         return this.dataNascimento;
     }
-    public setDataNascimento(_dataNascimento: Date): void {
+    public setDataNascimento(_dataNascimento: string): void {
         this.dataNascimento = _dataNascimento;
     }
 
