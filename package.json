@@ -2,14 +2,18 @@
   "name": "fivebits-backend",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/app.js",
   "directories": {
     "doc": "docs"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "nodemon",
+    "dev:reset": "node scripts/banco.mjs montar && node scripts/banco.mjs executar && nodemon",
     "build": "tsc",
-    "start": "node dist/app.js"
+    "start": "node dist/app.js",
+    "test": "vitest run --project unit",
+    "test:integracao": "vitest run --project integracao",
+    "typecheck": "tsc --noEmit && tsc -p tests"
   },
   "repository": {
     "type": "git",
@@ -25,20 +29,24 @@
   "homepage": "https://github.com/senai-661/FiveBits-backend#readme",
   "devDependencies": {
     "@types/cors": "^2.8.19",
-    "@types/dotenv": "^6.1.1",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^25.1.0",
     "@types/pg": "^8.16.0",
+    "@types/supertest": "^7.2.1",
     "nodemon": "^3.1.11",
+    "supertest": "^7.3.2",
     "ts-node": "^10.9.2",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
-    "pg": "^8.18.0"
+    "pg": "^8.18.0",
+    "zod": "^4.6.7"
   }
 }

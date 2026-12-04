@@ -40,5 +40,9 @@
     "noUncheckedSideEffectImports": true,
     "moduleDetection": "force",
     "skipLibCheck": true,
-  }
+  },
+  // Os testes têm o próprio tsconfig (tests/tsconfig.json)
+  "include": ["src"],
+  // Faz o ts-node (npm run dev) carregar src/types/express.d.ts
+  "ts-node": { "files": true }
 }

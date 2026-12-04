@@ -1,182 +1,85 @@
 import type { Request, Response } from "express";
-import Paciente from "../model/Paciente.js"; // Importa o model do Paciente
-import type { PacienteDTO } from "../interface/PacienteDTO.js" // Importa a interface DTO do paciente
+import Paciente from "../model/Paciente.js";
+import PacienteRepository from "../repositories/PacienteRepository.js";
+import type { PacienteEntrada } from "../validation/paciente.js";
+import { AppError } from "../errors/AppError.js";
+import { lerId } from "../utils/http.js";
+import ConsultaRepository from "../repositories/ConsultaRepository.js";
 
 /**
- * Classe responsável por receber a requisição do paciente, 
+ * Classe responsável por receber a requisição do paciente,
  * processar essa requisição e devolver a resposta adequada.
- * Estende a classe Paciente para seguir o padrão de arquitetura proposto.
+ * Erros são tratados pelo middleware central (ErrorHandler).
  */
-class PacienteController extends Paciente {
+class PacienteController {
 
-    /**
-     * Faz a chamada ao modelo para obter a lista de pacientes e devolve ao cliente.
-     * @param req Requisição do cliente
-     * @param res Resposta do servidor
-     * @returns (200) Lista de todos os pacientes em ordem alfabética
-     * @returns (500) Erro na consulta ao banco de dados
-     */
+    /** GET /api/pacientes — (200) lista de pacientes ativos em ordem alfabética */
     static async todos(req: Request, res: Response): Promise<Response> {
-        try {
-            // Chama o método listarPacientes da classe Paciente (Model)
-            const listarPacientes: Array<Paciente> | null = await Paciente.listarPacientes();
-
-            // Retorna status 200 (OK) e a lista de pacientes em formato JSON
-            return res.status(200).json(listarPacientes);
-        } catch (error) {
-            // Log de erro para depuração
-            console.error(`Erro ao consultar modelo: ${error}`);
-
-            // Retorna status 500 (Internal Server Error)
-            return res.status(500).json({ mensagem: "Não foi possível acessar a lista de pacientes." });
-        }
+        const pacientes = await PacienteRepository.listarPacientes();
+        return res.status(200).json(pacientes);
     }
 
-    /**
-     * Faz a chamada ao modelo para inserir um novo paciente.
-     * @param req Requisição do cliente contendo o corpo (body) com os dados do paciente
-     * @param res Resposta do servidor
-     * @returns (201) Mensagem de sucesso no cadastro
-     * @returns (400) Erro nos dados enviados ou falha no cadastro
-     * @returns (500) Erro interno no processamento do modelo
-     */
+    /** POST /api/pacientes — (201) paciente cadastrado (dados já validados pelo zod) */
     static async novo(req: Request, res: Response): Promise<Response> {
-        try {
-            // Extrai os dados do corpo da requisição
-            const dadosRecebidosPaciente: PacienteDTO = req.body;
-
-            // Chama o método cadastrarPaciente do Model, que retorna um booleano
-            const respostaModelo = await Paciente.cadastrarPaciente(dadosRecebidosPaciente);
-
-            // Verifica se o cadastro foi realizado com sucesso no banco
-            if (respostaModelo) {
-                // Status 201 (Created) para novos registros
-                return res.status(201).json({ mensagem: "Paciente cadastrado com sucesso." });
-            } else {
-                // Status 400 (Bad Request) se houver erro de negócio (ex: CPF duplicado)
-                return res.status(400).json({ mensagem: "Erro ao cadastrar paciente. Verifique os dados." });
-            }
-        } catch (error) {
-            // Log de erro inesperado no console
-            console.error(`Erro no processamento do modelo: ${error}`);
-
-            // Status 500 (Internal Server Error)
-            return res.status(500).json({ mensagem: "Não foi possível inserir o paciente devido a um erro interno." });
-        }
+        const dados: PacienteEntrada = req.body;
+        await PacienteRepository.cadastrarPaciente(dados);
+        return res.status(201).json({ mensagem: "Paciente cadastrado com sucesso." });
     }
 
     /**
-     * Faz a chamada ao modelo para obter o ID de um paciente e devolve ao cliente.
-     * @param req Requisição do cliente
-     * @param res Resposta do servidor
-     * @returns (200) Lista um objeto paciente pelo ID
-     * @returns (500) Erro na consulta ao banco de dados
+     * GET /api/pacientes/:idPaciente — (200) paciente | (403) sem permissão | (404) não encontrado.
+     * ADMIN vê qualquer paciente; PACIENTE só a si mesmo;
+     * MÉDICO só pacientes que têm (ou tiveram) consulta com ele.
      */
     static async paciente(req: Request, res: Response): Promise<Response> {
-        try {
-            // Chama o ID do paciente
-            const idPaciente: number = parseInt(req.params.idPaciente as string);
+        const idPaciente = lerId(req.params.idPaciente, "do paciente");
+        const usuario = req.usuario!;
 
-            // Chama o método listarPaciente do Model, que retorna um objeto do tipo paciente
-            const respostaModelo = await Paciente.listarPaciente(idPaciente);
+        const podeVer =
+            usuario.role === 'ADMIN' ||
+            (usuario.role === 'PACIENTE' && usuario.idPaciente === idPaciente) ||
+            (usuario.role === 'MEDICO' && usuario.idMedico !== null &&
+                await ConsultaRepository.medicoAtendePaciente(usuario.idMedico, idPaciente));
 
-            // Retorna status 200 (OK) e a lista de pacientes em formato JSON
-            return res.status(200).json(respostaModelo);
-        } catch (error) {
-            // Log de erro para depuração
-            console.error(`Erro ao consultar modelo: ${error}`);
-
-            // Status 500 (Internal Server Error)
-            return res.status(500).json({ mensagem: "Não foi possível obter informação de Paciente" });
+        if (!podeVer) {
+            throw new AppError(403, "Você não tem permissão para ver os dados deste paciente.");
         }
+
+        const paciente = await PacienteRepository.listarPaciente(idPaciente);
+        if (!paciente) {
+            throw new AppError(404, "Paciente não encontrado.");
+        }
+
+        return res.status(200).json(paciente);
     }
 
-    /**
-     * Método para remover um medico do banco de dados
-     * 
-     * @param req Objeto de requisição HTTP com o ID do medico a ser o removido.
-     * @param res Objeto de resposta HTTP.
-     * @returns Mensagem de sucesso ou erro em formato JSON.
-     */
+    /** DELETE /api/pacientes/:idPaciente — (200) removido | (404) não encontrado */
     static async remover(req: Request, res: Response): Promise<Response> {
-        try {
-            const idPaciente = parseInt(req.params.idPaciente as string);
+        const idPaciente = lerId(req.params.idPaciente, "do paciente");
 
-            const result = await Paciente.deletarPaciente(idPaciente);
-
-            if(result) {
-                return res.status(200).json({ mensagem: 'Paciente removido com sucesso.'});
-            } else {
-                return res.status(404).json({ mensagem: 'Paciente não encontrado para exclusão.'});
-            }
-        } catch (error) {
-            console.error(`Erro ao remover o Paciente. ${error}`);
-            return res.status(500).json({ mensagem: 'Erro ao remover Paciente.' });
+        const removido = await PacienteRepository.deletarPaciente(idPaciente);
+        if (!removido) {
+            throw new AppError(404, "Paciente não encontrado para exclusão.");
         }
+
+        return res.status(200).json({ mensagem: "Paciente removido com sucesso." });
     }
+
+    /** PUT /api/pacientes/:idPaciente — (200) atualizado | (404) não encontrado */
     static async atualizar(req: Request, res: Response): Promise<Response> {
-    try {
-        // 1. Validação do ID
-        const idPaciente = Number(req.params.idPaciente ?? req.params.id);
+        const idPaciente = lerId(req.params.idPaciente, "do paciente");
+        const { nome, cpf, telefone, dataNascimento, situacao }: PacienteEntrada = req.body;
 
-        if (isNaN(idPaciente)) {
-            return res.status(400).json({ 
-                mensagem: "ID inválido. A atualização requer um identificador numérico." 
-            });
+        const paciente = new Paciente(nome, cpf, dataNascimento, telefone, situacao ?? true);
+        paciente.setIdPaciente(idPaciente);
+
+        const atualizado = await PacienteRepository.atualizarPaciente(paciente);
+        if (!atualizado) {
+            throw new AppError(404, "Paciente não encontrado para atualização.");
         }
 
-        const { nome, cpf, telefone, dataNascimento, situacao }: PacienteDTO = req.body;
-
-        // 3. Validação de Regra de Negócio: Campos obrigatórios conforme o DTO
-        if (!nome || !cpf || !dataNascimento) {
-            return res.status(400).json({ 
-                mensagem: "Nome, CPF e Data de Nascimento são obrigatórios." 
-            });
-        }
-
-        const dataNascimentoParsed = new Date(dataNascimento);
-
-        if (Number.isNaN(dataNascimentoParsed.getTime())) {
-            return res.status(400).json({
-                mensagem: "Data de Nascimento inválida. Use o formato YYYY-MM-DD."
-            });
-        }
-
-        // 4. Instanciação e Configuração:
-        // Criamos o objeto Paciente (ajuste o nome da classe conforme seu projeto)
-        const paciente = new Paciente(
-            nome,
-            cpf,
-            dataNascimentoParsed,
-            telefone, // Opcional
-            situacao ?? true // Default caso não seja enviado
-        );
-        
-        // Atribuindo o ID para garantir que o Update saiba quem alterar
-        paciente.setIdPaciente(idPaciente); 
-
-        // 5. Persistência
-        const result = await Paciente.atualizarPaciente(paciente);
-
-   
-        if (result) {
-            return res.status(200).json({ mensagem: "Paciente atualizado com sucesso." });
-        }
-
-        // Verifica se o paciente não foi encontrado ou se o CPF já existe
-        return res.status(400).json({ 
-            mensagem: "Falha na atualização: paciente não encontrado ou dados inválidos." 
-        });
-
-    } catch (error) {
-        
-        console.error(`[ERRO NA ATUALIZAÇÃO DE PACIENTE]: ${error}`);
-        
-        return res.status(500).json({ 
-            mensagem: "Erro interno ao atualizar os dados do paciente." 
-        });
+        return res.status(200).json({ mensagem: "Paciente atualizado com sucesso." });
     }
-}
 }
 
 export default PacienteController;

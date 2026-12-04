@@ -7,7 +7,7 @@ CREATE OR REPLACE VIEW vw_pacientes AS
 SELECT
     id_paciente,
     nome,
-    cpf,
+    cpf_cripto,   -- o back-end decifra; o cpf_hash não sai da tabela
     telefone,
     data_nascimento,
     situacao
@@ -38,7 +38,7 @@ SELECT
     c.id_paciente,
     c.id_medico,
     p.nome AS paciente_nome,
-    p.cpf AS paciente_cpf,
+    p.cpf_cripto AS paciente_cpf_cripto,
     p.telefone AS paciente_telefone,
     p.data_nascimento AS paciente_data_nascimento,
     p.situacao AS paciente_situacao,
@@ -56,7 +56,7 @@ WHERE c.situacao = TRUE;
 CREATE OR REPLACE VIEW vw_usuarios AS
 SELECT
     u.id_usuario AS id,
-    COALESCE(m.nome, p.nome) AS nome,
+    COALESCE(m.nome, p.nome, 'Administrador') AS nome,
     u.email,
     u.role,
     u.id_medico,
@@ -67,13 +67,16 @@ LEFT JOIN Medico m ON u.id_medico = m.id_medico
 LEFT JOIN Paciente p ON u.id_paciente = p.id_paciente;
 
 -- 5. View Específica para Autenticação (contém a coluna senha necessária para login)
+-- A coluna senha guarda o HASH bcrypt, nunca a senha pura.
 CREATE OR REPLACE VIEW vw_autenticacao AS
 SELECT
     u.id_usuario AS id,
-    COALESCE(m.nome, p.nome) AS nome,
+    COALESCE(m.nome, p.nome, 'Administrador') AS nome,
     u.email,
     u.senha,
     u.role,
+    u.id_medico,
+    u.id_paciente,
     u.situacao
 FROM Usuario u
 LEFT JOIN Medico m ON u.id_medico = m.id_medico

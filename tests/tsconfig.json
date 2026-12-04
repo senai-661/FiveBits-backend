@@ -1,0 +1,11 @@
+{
+  // Só para checar os tipos dos testes: npx tsc -p tests
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["../src", "."]
+}

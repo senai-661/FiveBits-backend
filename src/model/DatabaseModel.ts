@@ -1,77 +1,47 @@
 import pg from 'pg';
-import dotenv from 'dotenv';
+import { config } from '../config.js';
 
-dotenv.config();
+// Colunas DATE (ex.: data de nascimento) voltam como texto "AAAA-MM-DD".
+// Sem isso o driver cria um Date à meia-noite do fuso do servidor e a data
+// pode "voltar um dia" ao ser convertida para UTC.
+pg.types.setTypeParser(pg.types.builtins.DATE, (valor) => valor);
+
+/**
+ * Pool ÚNICO de conexões com o banco de dados.
+ * Antes cada arquivo criava o seu próprio pool (5 pools de 10 conexões).
+ * Agora todos os repositórios importam este mesmo objeto.
+ */
+export const pool = new pg.Pool({
+    ...config.DB,
+    max: 10,
+    idleTimeoutMillis: 10000
+});
 
 /**
  * Classe que representa o modelo de banco de dados.
  */
 export class DatabaseModel {
-
     /**
-     * Configuração para conexão com o banco de dados
-     */
-    private _config: object;
-
-    /**
-     * Pool de conexões com o banco de dados
-     */
-    private _pool: pg.Pool;
-
-    /**
-     * Cliente de conexão com o banco de dados
-     */
-    private _client: pg.Client;
-
-    /**
-     * Construtor da classe DatabaseModel.
-     */
-    constructor() {
-        // Configuração padrão para conexão com o banco de dados
-        this._config = {
-            user: process.env.DB_USER,
-            host: process.env.DB_HOST,
-            database: process.env.DB_NAME,
-            password: process.env.DB_PASSWORD,
-            port: process.env.DB_PORT,
-            max: 10,
-            idleTimoutMillis: 10000
-        }
-
-        // Inicialização do pool de conexões
-        this._pool = new pg.Pool(this._config);
-
-        // Inicialização do cliente de conexão
-        this._client = new pg.Client(this._config);
-    }
-
-    /**
-     * Método para testar a conexão com o banco de dados.
+     * Testa a conexão com o banco de dados.
      *
      * @returns **true** caso a conexão tenha sido feita, **false** caso negativo
      */
-    public async testeConexao() {
+    public async testeConexao(): Promise<boolean> {
         try {
-            // Tenta conectar ao banco de dados
-            await this._client.connect();
-            console.log('Database connected!');
-            // Encerra a conexão
-            this._client.end();
+            const cliente = await pool.connect();
+            cliente.release();
+            console.log('Banco de dados conectado!');
             return true;
         } catch (error) {
-            // Em caso de erro, exibe uma mensagem de erro
-            console.log('Error to connect database X( ');
-            console.log(error);
-            // Encerra a conexão
-            this._client.end();
+            console.error('Erro ao conectar no banco de dados:', error);
             return false;
         }
     }
 
     /**
-     * Getter para o pool de conexões.
+     * Getter mantido por compatibilidade: devolve o pool único.
      */
     public get pool() {
-        return this._pool;
+        return pool;
     }
 }
