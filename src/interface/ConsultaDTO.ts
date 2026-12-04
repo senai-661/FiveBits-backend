@@ -14,7 +14,7 @@ export interface ConsultaDTO {
         nomePaciente: string;
         cpf: string;
         telefone?: string;
-        dataNascimento: Date;
+        dataNascimento: string; // formato AAAA-MM-DD
         situacao?: boolean;
     }
 

@@ -5,7 +5,7 @@ export interface PacienteDTO {
     idPaciente?: number;
     nome: string;
     cpf: string;
-    telefone?: string;
-    dataNascimento: Date;
-    situacao?: boolean;
+    telefone?: string | undefined;
+    dataNascimento: string; // formato AAAA-MM-DD
+    situacao?: boolean | undefined;
 }

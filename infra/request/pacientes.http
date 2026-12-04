@@ -1,14 +1,19 @@
+# Faça o login em login.http (como ADMIN) e cole o token abaixo
+@token = COLE_O_TOKEN_AQUI
+
 ### Testar lista de pacientes
 GET http://localhost:3333/api/pacientes
+x-access-token: {{token}}
 Accept: application/json
 
 ### Testar criar paciente
 POST http://localhost:3333/api/pacientes
+x-access-token: {{token}}
 Content-Type: application/json
 
 {
   "nome": "João Silva",
-  "cpf": "98715432100",
+  "cpf": "98715432122",
   "telefone": "(11) 98765-4321",
   "email": "joao.silva@example.com",
   "senha": "SenhaForte123",
@@ -17,15 +22,17 @@ Content-Type: application/json
 
 ### Testar buscar paciente por ID
 GET http://localhost:3333/api/pacientes/1
+x-access-token: {{token}}
 Accept: application/json
 
 ### Testar atualizar paciente
 PUT http://localhost:3333/api/pacientes/1
+x-access-token: {{token}}
 Content-Type: application/json
 
 {
   "nome": "João Silva Alterado",
-  "cpf": "98765532100",
+  "cpf": "98765532163",
   "telefone": "(11) 98765-4321",
   "email": "joao.silva@example.com",
   "senha": "SenhaForte123",
@@ -34,4 +41,5 @@ Content-Type: application/json
 
 ### Testar deletar paciente
 DELETE http://localhost:3333/api/pacientes/1
+x-access-token: {{token}}
 Accept: application/json

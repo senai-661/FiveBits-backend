@@ -1,11 +1,38 @@
+-- =====================================================================
+-- MedFlow - script completo do banco de dados
+-- ARQUIVO GERADO: não edite aqui. Edite os arquivos infra/create_*.sql
+-- e rode: node scripts/banco.mjs montar
+-- Para executar use: node scripts/banco.mjs executar
+-- (ele troca os marcadores :senha/:cpf_cripto/:cpf_hash do seed pelo hash bcrypt
+-- e pelo CPF cifrado com a CPF_KEY do .env)
+-- =====================================================================
+-- >>>>> create_tables.sql
 -- ==========================================
 -- 1. LIMPEZA DO BANCO DE DADOS (DROPS)
--- A ordem deve respeitar as dependências (tabelas com FKs primeiro)
+-- A ordem deve respeitar as dependências (tabelas com FKs primeiro).
+-- CASCADE também remove as views que dependem das tabelas.
 -- ==========================================
 DROP TABLE IF EXISTS Consulta CASCADE;
 DROP TABLE IF EXISTS Usuario CASCADE;
 DROP TABLE IF EXISTS Medico CASCADE;
 DROP TABLE IF EXISTS Paciente CASCADE;
+
+-- Remove todas as procedures sp_* (se a lista de parâmetros mudar,
+-- o CREATE OR REPLACE criaria uma segunda versão em vez de substituir)
+DO $$
+DECLARE
+    rotina RECORD;
+BEGIN
+    FOR rotina IN
+        SELECT p.oid::regprocedure AS assinatura
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname LIKE 'sp\_%' AND p.prokind = 'p'
+    LOOP
+        EXECUTE 'DROP PROCEDURE ' || rotina.assinatura;
+    END LOOP;
+END;
+$$;
 
 
 -- ==========================================
@@ -13,33 +40,52 @@ DROP TABLE IF EXISTS Paciente CASCADE;
 -- ==========================================
 
 -- Tabela Paciente (Sem email/senha, focado apenas em dados pessoais)
+-- As regras "não pode ser futura / no máximo 120 anos" da data de nascimento
+-- dependem do dia de hoje, por isso ficam na procedure sp_validar_data_nascimento.
+--
+-- O CPF NÃO é guardado em texto (LGPD). O back-end grava:
+--   cpf_cripto: CPF cifrado com AES-256-GCM (só o back-end, com a CPF_KEY, consegue ler);
+--   cpf_hash:   HMAC-SHA256 do CPF, sempre igual para o mesmo CPF -> garante CPF único.
+-- O formato do CPF (11 dígitos e dígitos verificadores) é validado no back-end antes de cifrar.
 CREATE TABLE Paciente (
     id_paciente INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nome VARCHAR(50) NOT NULL,
-    cpf CHAR(11) UNIQUE NOT NULL, 
-    telefone VARCHAR(20),
+    nome VARCHAR(100) NOT NULL,
+    cpf_cripto BYTEA NOT NULL,
+    cpf_hash CHAR(64) UNIQUE NOT NULL,
+    telefone VARCHAR(11),
     data_nascimento DATE NOT NULL,
-    situacao BOOLEAN NOT NULL DEFAULT TRUE
+    situacao BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT ck_paciente_nome CHECK (length(trim(nome)) >= 3),
+    -- IV (12) + tag (16) + 11 bytes do CPF = 39 bytes
+    CONSTRAINT ck_paciente_cpf_cripto CHECK (octet_length(cpf_cripto) = 39),
+    CONSTRAINT ck_paciente_cpf_hash CHECK (cpf_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT ck_paciente_telefone CHECK (telefone IS NULL OR telefone ~ '^\d{10,11}$')
 );
 
 -- Tabela Medico (Sem email/senha, focado apenas em dados profissionais)
+-- CRM no formato número/UF, ex.: 123456/SP
 CREATE TABLE Medico(
     id_medico INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nome VARCHAR(50) NOT NULL,
-    crm VARCHAR(13) UNIQUE NOT NULL,
+    nome VARCHAR(100) NOT NULL,
+    crm VARCHAR(9) UNIQUE NOT NULL,
     especialidade VARCHAR(100) NOT NULL,
     valor_consulta DECIMAL(6,2) NOT NULL,
-    situacao BOOLEAN NOT NULL DEFAULT TRUE
+    situacao BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT ck_medico_nome CHECK (length(trim(nome)) >= 3),
+    CONSTRAINT ck_medico_crm CHECK (crm ~ '^\d{4,6}/[A-Z]{2}$'),
+    CONSTRAINT ck_medico_especialidade CHECK (length(trim(especialidade)) >= 3),
+    CONSTRAINT ck_medico_valor CHECK (valor_consulta > 0)
 );
 
 -- Tabela Usuario (Centraliza a autenticação e autorização)
+-- A senha é guardada como HASH bcrypt (60 caracteres), nunca em texto puro.
 CREATE TABLE Usuario (
     id_usuario INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     email VARCHAR(255) UNIQUE NOT NULL,
     senha VARCHAR(255) NOT NULL,
     role VARCHAR(20) NOT NULL CHECK (role IN ('ADMIN', 'MEDICO', 'PACIENTE')),
-    id_medico INTEGER,
-    id_paciente INTEGER,
+    id_medico INTEGER UNIQUE,
+    id_paciente INTEGER UNIQUE,
     situacao BOOLEAN NOT NULL DEFAULT TRUE,
     FOREIGN KEY (id_medico) REFERENCES Medico (id_medico),
     FOREIGN KEY (id_paciente) REFERENCES Paciente (id_paciente),
@@ -51,95 +97,39 @@ CREATE TABLE Usuario (
     )
 );
 
--- Tabela Consulta 
+-- Tabela Consulta
+-- data_hora usa TIMESTAMPTZ (com fuso horário): o banco guarda o instante exato
+-- e converte corretamente para o horário de Brasília, seja qual for o fuso do servidor.
+-- Cada consulta dura 30 minutos (regra aplicada nas procedures).
 CREATE TABLE Consulta (
     id_consulta INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id_paciente INTEGER NOT NULL,
     id_medico INTEGER NOT NULL,
-    data_hora TIMESTAMP NOT NULL,
-    status VARCHAR(20) DEFAULT 'Confirmado' CHECK (status IN ('Pendente', 'Confirmado', 'Cancelado', 'Concluido')),
-    modalidade VARCHAR(30) DEFAULT 'Pessoalmente' CHECK (modalidade IN ('Pessoalmente', 'Telemedicina')),
-    triagem_sintomas VARCHAR(100) NOT NULL,
+    data_hora TIMESTAMPTZ NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'Pendente' CHECK (status IN ('Pendente', 'Confirmado', 'Cancelado', 'Concluido')),
+    modalidade VARCHAR(30) NOT NULL DEFAULT 'Pessoalmente' CHECK (modalidade IN ('Pessoalmente', 'Telemedicina')),
+    triagem_sintomas VARCHAR(500) NOT NULL,
+    CONSTRAINT ck_consulta_triagem CHECK (length(trim(triagem_sintomas)) >= 3),
     situacao BOOLEAN NOT NULL DEFAULT TRUE,
     FOREIGN KEY (id_paciente) REFERENCES Paciente (id_paciente),
     FOREIGN KEY (id_medico) REFERENCES Medico (id_medico)
 );
 
-
 -- ==========================================
--- 3. INSERÇÃO DOS DADOS (DML)
+-- 3. ÍNDICES
 -- ==========================================
 
--- Inserindo os Pacientes
-INSERT INTO Paciente (nome, cpf, telefone, data_nascimento) VALUES 
-('Ana Beatriz Silva', '12345678901', '11984521736', '1990-05-15'),
-('Carlos Eduardo Souza', '23456789012', '21972635481', '1985-10-20'),
-('Mariana Luz Ferreira', '34567890123', '31991827364', '1992-03-12'),
-('Ricardo Alves Pereira', '45678901234', '41988223344', '1978-07-25'),
-('Juliana Costa Moraes', '56789012345', '51981112233', '2000-12-05'),
-('Fernando Gomes Lima', '67890123456', '61995556677', '1988-01-30'),
-('Patrícia Rocha Santos', '78901234567', '71987778899', '1995-09-18'),
-('Lucas Mendes Vieira', '89012345678', '81992223311', '1982-06-14'),
-('Beatriz Antunes Melo', '90123456789', '91983334422', '1991-11-22'),
-('Gustavo Henrique Paz', '01234567890', '48994445566', '1975-04-10');
+-- Impede duas consultas ativas do mesmo médico começando no mesmo horário,
+-- mesmo que duas requisições cheguem ao mesmo tempo (clique duplo).
+CREATE UNIQUE INDEX ux_consulta_medico_horario
+    ON Consulta (id_medico, data_hora)
+    WHERE situacao = TRUE AND status <> 'Cancelado';
 
--- Inserindo os Médicos
-INSERT INTO Medico (nome, crm, especialidade, valor_consulta) VALUES 
-('Dr. Roberto Kalil', 'CRM12345SP', 'Cardiologia', 450.00),
-('Dra. Ludhmila Hajjar', 'CRM23456SP', 'Cardiologia', 500.00),
-('Dr. Drauzio Varella', 'CRM34567SP', 'Clínica Geral', 350.00),
-('Dra. Angelita Gama', 'CRM45678SP', 'Coloproctologia', 600.00),
-('Dr. Miguel Srougi', 'CRM56789SP', 'Urologia', 550.00),
-('Dra. Margareth Dalcolmo', 'CRM67890RJ', 'Pneumologia', 400.00),
-('Dr. Paulo Niemeyer', 'CRM78901RJ', 'Neurocirurgia', 850.00),
-('Dra. Nise Yamaguchi', 'CRM89012SP', 'Oncologia', 480.00),
-('Dr. Fábio Jatene', 'CRM90123SP', 'Cirurgia Cardiovascular', 700.00),
-('Dra. Mayana Zatz', 'CRM01234SP', 'Genética Médica', 520.00);
+-- Agilizam a busca da agenda do médico e das consultas do paciente
+CREATE INDEX ix_consulta_medico_data ON Consulta (id_medico, data_hora);
+CREATE INDEX ix_consulta_paciente_data ON Consulta (id_paciente, data_hora);
 
--- Inserindo os Usuários de acesso (vinculando com as tabelas acima)
--- Para os Pacientes (IDs de 1 a 10)
-INSERT INTO Usuario (email, senha, role, id_paciente) VALUES
-('ana.beatriz@gmail.com', '$hoje12', 'PACIENTE', 1),
-('carlos.edu@outlook.com', '$Livia@25', 'PACIENTE', 2),
-('mari.luz@yahoo.com.br', '$hamburguer', 'PACIENTE', 3),
-('ricardo.ap@hotmail.com', '$hot', 'PACIENTE', 4),
-('ju.moraes@gmail.com', '$dog22', 'PACIENTE', 5),
-('fernando.g@uol.com.br', 'Pituco98', 'PACIENTE', 6),
-('paty.rocha@gmail.com', 'Romeu00', 'PACIENTE', 7),
-('lucas.mendes@icloud.com', 'Devsio', 'PACIENTE', 8),
-('antunes.bea@gmail.com', 'loinv44', 'PACIENTE', 9),
-('gustavo.paz@outlook.com', '09livoii', 'PACIENTE', 10);
-
--- Para os Médicos (IDs de 1 a 10)
-INSERT INTO Usuario (email, senha, role, id_medico) VALUES
-('roberto.kalil@hospital.com', 'jioL3', 'MEDICO', 1),
-('ludhmila.hajjar@hospital.com', 'Sesi89', 'MEDICO', 2),
-('drauzio.varella@hospital.com', 'Senai987', 'MEDICO', 3),
-('angelita.gama@hospital.com', 'criativaSenha', 'MEDICO', 4),
-('miguel.srougi@hospital.com', 'eitaLiv', 'MEDICO', 5),
-('margareth.dalcolmo@hospital.com', 'ezoN2', 'MEDICO', 6),
-('paulo.niemeyer@hospital.com', 'Jaoliv', 'MEDICO', 7),
-('nise.yamaguchi@hospital.com', 'PedroLov', 'MEDICO', 8),
-('fabio.jatene@hospital.com', '987RR', 'MEDICO', 9),
-('mayana.zatz@hospital.com', 'ty&&7', 'MEDICO', 10);
-
--- Inserindo as Consultas
-INSERT INTO Consulta (id_paciente, id_medico, data_hora, status, modalidade, triagem_sintomas) VALUES 
-(1, 1, '2026-02-15 14:30:00', 'Confirmado',  'Pessoalmente', 'Dor no peito e cansaço excessivo'),
-(2, 2, '2026-02-16 09:20:00', 'Pendente', 'Pessoalmente', 'Palpitação e tontura'),
-(3, 3, '2026-02-17 21:00:00', 'Confirmado', 'Pessoalmente', 'Febre persistente e dor de garganta'),
-(4, 4, '2026-02-18 08:50:00', 'Cancelado', 'Pessoalmente', 'Dores abdominais agudas'),
-(5, 5, '2026-02-19 15:10:00', 'Confirmado', 'Pessoalmente', 'Dificuldade urinária'),
-(6, 6, '2026-02-20 17:30:00', 'Pendente', 'Pessoalmente', 'Falta de ar e tosse seca'),
-(7, 7, '2026-02-21 10:40:00', 'Confirmado', 'Pessoalmente', 'Dores de cabeça intensas'),
-(8, 8, '2026-02-22 19:00:00', 'Concluido', 'Pessoalmente', 'Acompanhamento de tratamento oncológico'),
-(9, 9, '2026-02-23 16:30:00', 'Confirmado', 'Pessoalmente', 'Avaliação pré-operatória cardiovascular'),
-(10, 10, '2026-02-24 11:30:00', 'Confirmado', 'Pessoalmente', 'Consulta de rotina genética');
-
--- Inserindo o Admin
-INSERT INTO Usuario (email, senha, role) VALUES
-('admin@email.com', 'admin', 'ADMIN');
-
+-- >>>>> create_view.sql
 -- ==========================================
 -- CRIAÇÃO DAS VIEWS DO BANCO DE DADOS
 -- ==========================================
@@ -149,7 +139,7 @@ CREATE OR REPLACE VIEW vw_pacientes AS
 SELECT
     id_paciente,
     nome,
-    cpf,
+    cpf_cripto,   -- o back-end decifra; o cpf_hash não sai da tabela
     telefone,
     data_nascimento,
     situacao
@@ -180,7 +170,7 @@ SELECT
     c.id_paciente,
     c.id_medico,
     p.nome AS paciente_nome,
-    p.cpf AS paciente_cpf,
+    p.cpf_cripto AS paciente_cpf_cripto,
     p.telefone AS paciente_telefone,
     p.data_nascimento AS paciente_data_nascimento,
     p.situacao AS paciente_situacao,
@@ -198,7 +188,7 @@ WHERE c.situacao = TRUE;
 CREATE OR REPLACE VIEW vw_usuarios AS
 SELECT
     u.id_usuario AS id,
-    COALESCE(m.nome, p.nome) AS nome,
+    COALESCE(m.nome, p.nome, 'Administrador') AS nome,
     u.email,
     u.role,
     u.id_medico,
@@ -209,297 +199,734 @@ LEFT JOIN Medico m ON u.id_medico = m.id_medico
 LEFT JOIN Paciente p ON u.id_paciente = p.id_paciente;
 
 -- 5. View Específica para Autenticação (contém a coluna senha necessária para login)
+-- A coluna senha guarda o HASH bcrypt, nunca a senha pura.
 CREATE OR REPLACE VIEW vw_autenticacao AS
 SELECT
     u.id_usuario AS id,
-    COALESCE(m.nome, p.nome) AS nome,
+    COALESCE(m.nome, p.nome, 'Administrador') AS nome,
     u.email,
     u.senha,
     u.role,
+    u.id_medico,
+    u.id_paciente,
     u.situacao
 FROM Usuario u
 LEFT JOIN Medico m ON u.id_medico = m.id_medico
 LEFT JOIN Paciente p ON u.id_paciente = p.id_paciente;
 
+-- >>>>> create_procedure.sql
 -- ==========================================
--- CRIAÇÃO DAS PROCEDURE DO BANCO DE DADOS
+-- CRIAÇÃO DAS PROCEDURES DO BANCO DE DADOS
+-- As mensagens dos RAISE EXCEPTION chegam até a tela do usuário,
+-- por isso devem ser claras e em português.
 -- ==========================================
 
--- 1. Procedure para Cadastrar Pacientes
-CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
-    p_nome          VARCHAR(50),   
-    p_cpf           CHAR(11),      
-    p_telefone      VARCHAR(20),   
+-- 0. Valida a data de nascimento: não pode ser futura nem ter mais de 120 anos.
+-- (Não dá para ser CHECK na tabela porque depende do dia de hoje.)
+CREATE OR REPLACE PROCEDURE sp_validar_data_nascimento(
     p_data_nascimento DATE
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    -- Verifica CPF duplicado em pacientes ativos
-    IF EXISTS (SELECT 1 FROM paciente WHERE cpf = p_cpf AND situacao = TRUE) THEN
-        RAISE EXCEPTION 'CPF já cadastrado.';
+    IF p_data_nascimento IS NULL THEN
+        RAISE EXCEPTION 'A data de nascimento é obrigatória.';
     END IF;
 
-    INSERT INTO Paciente (
-        nome,
-        cpf,
-        telefone,
-        data_nascimento
-    )
-    VALUES (
-        p_nome,
-        p_cpf,
-        p_telefone,
-        p_data_nascimento
-    );
+    IF p_data_nascimento > (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN
+        RAISE EXCEPTION 'A data de nascimento não pode estar no futuro.';
+    END IF;
 
-EXCEPTION
-    WHEN unique_violation THEN
-        RAISE EXCEPTION 'CPF já cadastrado (violação de unicidade).';
+    IF p_data_nascimento < (now() AT TIME ZONE 'America/Sao_Paulo')::date - INTERVAL '120 years' THEN
+        RAISE EXCEPTION 'Informe uma data de nascimento válida (no máximo 120 anos).';
+    END IF;
 END;
 $$;
 
--- 2. Procedure para Deletar Pacientes
+-- 1. Procedure para Cadastrar Pacientes
+CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
+    p_nome            VARCHAR(100),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
+    p_telefone        VARCHAR(11),
+    p_data_nascimento DATE
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash) THEN
+        RAISE EXCEPTION 'CPF já cadastrado.';
+    END IF;
+
+    INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento)
+    VALUES (p_nome, p_cpf_cripto, p_cpf_hash, p_telefone, p_data_nascimento);
+
+EXCEPTION
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'CPF já cadastrado.';
+END;
+$$;
+
+-- 2. Procedure para Cadastrar Paciente + Usuário de acesso (cadastro feito pelo próprio paciente)
+-- Tudo acontece na mesma transação: ou cria os dois, ou não cria nenhum.
+-- p_senha_hash já chega com o hash bcrypt gerado pelo back-end.
+CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente_usuario(
+    p_nome            VARCHAR(100),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
+    p_telefone        VARCHAR(11),
+    p_data_nascimento DATE,
+    p_email           VARCHAR(255),
+    p_senha_hash      VARCHAR(255)
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_id_paciente INTEGER;
+BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
+    IF EXISTS (SELECT 1 FROM Usuario WHERE email = lower(p_email)) THEN
+        RAISE EXCEPTION 'E-mail já cadastrado.';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash) THEN
+        RAISE EXCEPTION 'CPF já cadastrado.';
+    END IF;
+
+    INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento)
+    VALUES (p_nome, p_cpf_cripto, p_cpf_hash, p_telefone, p_data_nascimento)
+    RETURNING id_paciente INTO v_id_paciente;
+
+    INSERT INTO Usuario (email, senha, role, id_paciente)
+    VALUES (lower(p_email), p_senha_hash, 'PACIENTE', v_id_paciente);
+
+EXCEPTION
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'CPF ou e-mail já cadastrado.';
+END;
+$$;
+
+-- 3. Procedure para Deletar (desativar) Pacientes
+-- Também desativa o login do paciente e cancela as consultas futuras dele.
 CREATE OR REPLACE PROCEDURE sp_deletar_paciente(
     p_id INTEGER
 )
-LANGUAGE SQL
+LANGUAGE plpgsql
 AS $$
-    UPDATE Paciente
-    SET situacao = FALSE
-    WHERE id_paciente = p_id;
+BEGIN
+    UPDATE Paciente SET situacao = FALSE WHERE id_paciente = p_id;
+    UPDATE Usuario SET situacao = FALSE WHERE id_paciente = p_id;
+    UPDATE Consulta
+    SET status = 'Cancelado'
+    WHERE id_paciente = p_id
+      AND status IN ('Pendente', 'Confirmado')
+      AND data_hora > now();
+END;
 $$;
 
--- 3. Procedure para Atualizar Pacientes
+-- 4. Procedure para Atualizar Pacientes
 CREATE OR REPLACE PROCEDURE sp_atualizar_paciente(
-    p_id_paciente INTEGER,
-    p_nome VARCHAR(50),
-    p_cpf VARCHAR(11),
-    p_telefone VARCHAR(20),
+    p_id_paciente     INTEGER,
+    p_nome            VARCHAR(100),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
+    p_telefone        VARCHAR(11),
     p_data_nascimento DATE
 )
-LANGUAGE SQL
+LANGUAGE plpgsql
 AS $$
+BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash AND id_paciente <> p_id_paciente) THEN
+        RAISE EXCEPTION 'CPF já cadastrado para outro paciente.';
+    END IF;
+
     UPDATE Paciente
     SET
         nome = p_nome,
-        cpf = p_cpf,
+        cpf_cripto = p_cpf_cripto,
+        cpf_hash = p_cpf_hash,
         telefone = p_telefone,
         data_nascimento = p_data_nascimento
     WHERE id_paciente = p_id_paciente;
+END;
 $$;
-    
--- 4. Procedure para Cadastrar Medico    
+
+-- 5. Procedure para Cadastrar Medico
 CREATE OR REPLACE PROCEDURE sp_cadastrar_medico(
-    p_nome           VARCHAR(50),
-    p_crm            VARCHAR(13),
+    p_nome           VARCHAR(100),
+    p_crm            VARCHAR(9),
     p_especialidade  VARCHAR(100),
     p_valor_consulta DECIMAL(6,2)
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    INSERT INTO medico (
-        nome,
-        crm,
-        especialidade,
-        valor_consulta
-    )
-    VALUES (
-        p_nome,
-        p_crm,
-        p_especialidade,
-        p_valor_consulta
-    );
+    IF EXISTS (SELECT 1 FROM Medico WHERE crm = p_crm) THEN
+        RAISE EXCEPTION 'CRM já cadastrado.';
+    END IF;
+
+    INSERT INTO Medico (nome, crm, especialidade, valor_consulta)
+    VALUES (p_nome, p_crm, p_especialidade, p_valor_consulta);
 END;
 $$;
 
--- 5. Procedure para Deletar Medico
+-- 6. Procedure para Deletar (desativar) Medico
+-- Também desativa o login do médico e cancela as consultas futuras dele.
 CREATE OR REPLACE PROCEDURE sp_deletar_medico(
     p_id_medico INTEGER
 )
-LANGUAGE SQL
+LANGUAGE plpgsql
 AS $$
-    UPDATE medico 
-    SET situacao = FALSE
-    WHERE id_medico = p_id_medico;
+BEGIN
+    UPDATE Medico SET situacao = FALSE WHERE id_medico = p_id_medico;
+    UPDATE Usuario SET situacao = FALSE WHERE id_medico = p_id_medico;
+    UPDATE Consulta
+    SET status = 'Cancelado'
+    WHERE id_medico = p_id_medico
+      AND status IN ('Pendente', 'Confirmado')
+      AND data_hora > now();
+END;
 $$;
 
--- 6. Procedure para Atualizar Medico
+-- 7. Procedure para Atualizar Medico
 CREATE OR REPLACE PROCEDURE sp_atualizar_medico(
-    p_id_medico     INTEGER,
-    p_nome          VARCHAR(50),
-    p_crm           VARCHAR(13),
-    p_especialidade VARCHAR(100),
+    p_id_medico      INTEGER,
+    p_nome           VARCHAR(100),
+    p_crm            VARCHAR(9),
+    p_especialidade  VARCHAR(100),
     p_valor_consulta DECIMAL(6,2)
 )
-LANGUAGE SQL
+LANGUAGE plpgsql
 AS $$
-    UPDATE medico 
-    SET 
-        nome           = p_nome, 
-        crm            = p_crm, 
-        especialidade  = p_especialidade, 
+BEGIN
+    IF EXISTS (SELECT 1 FROM Medico WHERE crm = p_crm AND id_medico <> p_id_medico) THEN
+        RAISE EXCEPTION 'CRM já cadastrado para outro médico.';
+    END IF;
+
+    UPDATE Medico
+    SET
+        nome           = p_nome,
+        crm            = p_crm,
+        especialidade  = p_especialidade,
         valor_consulta = p_valor_consulta
     WHERE id_medico = p_id_medico;
+END;
 $$;
 
+
+-- ==========================================
+-- REGRAS DE AGENDAMENTO
+-- - Cada consulta dura 30 minutos.
+-- - Não pode agendar no passado.
+-- - Médico e paciente não podem ter duas consultas no mesmo intervalo.
+-- - Médico e paciente precisam estar ativos.
+-- ==========================================
+
+-- 8. Verifica se o horário está livre para o médico e para o paciente.
+-- p_ignorar_consulta: ID da própria consulta (na remarcação), para não conflitar com ela mesma.
+CREATE OR REPLACE PROCEDURE sp_verificar_horario(
+    p_id_paciente      INTEGER,
+    p_id_medico        INTEGER,
+    p_data_hora        TIMESTAMPTZ,
+    p_ignorar_consulta INTEGER DEFAULT NULL
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    c_duracao CONSTANT INTERVAL := INTERVAL '30 minutes';
+BEGIN
+    IF p_data_hora IS NULL THEN
+        RAISE EXCEPTION 'Data e hora da consulta são obrigatórias.';
+    END IF;
+
+    IF p_data_hora < now() THEN
+        RAISE EXCEPTION 'Não é possível agendar uma consulta em data/hora que já passou.';
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM Medico WHERE id_medico = p_id_medico AND situacao = TRUE) THEN
+        RAISE EXCEPTION 'Médico não encontrado ou inativo.';
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM Paciente WHERE id_paciente = p_id_paciente AND situacao = TRUE) THEN
+        RAISE EXCEPTION 'Paciente não encontrado ou inativo.';
+    END IF;
+
+    -- Duas consultas se sobrepõem quando uma começa antes da outra terminar
+    IF EXISTS (
+        SELECT 1 FROM Consulta
+        WHERE id_medico = p_id_medico
+          AND situacao = TRUE
+          AND status <> 'Cancelado'
+          AND id_consulta IS DISTINCT FROM p_ignorar_consulta
+          AND data_hora < p_data_hora + c_duracao
+          AND data_hora + c_duracao > p_data_hora
+    ) THEN
+        RAISE EXCEPTION 'Médico já possui consulta agendada neste horário (cada consulta dura 30 minutos).';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM Consulta
+        WHERE id_paciente = p_id_paciente
+          AND situacao = TRUE
+          AND status <> 'Cancelado'
+          AND id_consulta IS DISTINCT FROM p_ignorar_consulta
+          AND data_hora < p_data_hora + c_duracao
+          AND data_hora + c_duracao > p_data_hora
+    ) THEN
+        RAISE EXCEPTION 'Paciente já possui consulta agendada neste horário (cada consulta dura 30 minutos).';
+    END IF;
+END;
+$$;
+
+-- 9. Agendar consulta
 CREATE OR REPLACE PROCEDURE sp_agendar_consulta(
     p_id_paciente      INTEGER,
     p_id_medico        INTEGER,
-    p_data_hora        TIMESTAMP,
+    p_data_hora        TIMESTAMPTZ,
     p_modalidade       VARCHAR(30),
-    p_triagem_sintomas VARCHAR(100),
+    p_triagem_sintomas VARCHAR(500),
     p_status           VARCHAR(20) DEFAULT 'Pendente'   -- parâmetro com DEFAULT fica por último
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    IF p_status NOT IN ('Pendente', 'Confirmado') THEN
-        RAISE EXCEPTION 'Status inválido. Use Pendente ou Confirmado.';
+    IF COALESCE(p_status, 'Pendente') NOT IN ('Pendente', 'Confirmado') THEN
+        RAISE EXCEPTION 'Status inválido para uma nova consulta. Use Pendente ou Confirmado.';
     END IF;
 
-    IF EXISTS (
-        SELECT 1 FROM Consulta
-        WHERE id_medico = p_id_medico
-          AND data_hora = p_data_hora
-          AND status NOT IN ('Cancelado')
-          AND situacao = TRUE
-    ) THEN
-        RAISE EXCEPTION 'Médico já possui consulta agendada neste horário.';
-    END IF;
+    CALL sp_verificar_horario(p_id_paciente, p_id_medico, p_data_hora);
 
     INSERT INTO Consulta (
         id_paciente, id_medico, data_hora, status,
         modalidade, triagem_sintomas, situacao
     )
     VALUES (
-        p_id_paciente, p_id_medico, p_data_hora, p_status,
+        p_id_paciente, p_id_medico, p_data_hora, COALESCE(p_status, 'Pendente'),
         COALESCE(p_modalidade, 'Pessoalmente'), p_triagem_sintomas, TRUE
     );
 
 EXCEPTION
-    WHEN foreign_key_violation THEN
-        RAISE EXCEPTION 'Paciente ou médico não encontrado.';
+    -- Duas requisições ao mesmo tempo para o mesmo horário: o índice único barra a segunda
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'Médico já possui consulta agendada neste horário (cada consulta dura 30 minutos).';
+    WHEN check_violation THEN
+        RAISE EXCEPTION 'Modalidade inválida. Use Pessoalmente ou Telemedicina.';
 END;
 $$;
 
-
------------------------------------------------------------------------------
-
-
-
+-- 10. Atualizar consulta
+-- Regras por status:
+--   Pendente   -> pode mudar médico, data/hora, modalidade e triagem;
+--                 status pode ir para Confirmado ou Cancelado.
+--   Confirmado -> NÃO pode mudar médico, data/hora nem modalidade (só a triagem);
+--                 status pode ir para Concluido ou Cancelado (não volta para Pendente).
+--   Concluido / Cancelado -> nada pode ser alterado.
+-- O paciente da consulta nunca muda (não existe parâmetro para isso).
+-- Parâmetros NULL significam "manter o valor atual".
 CREATE OR REPLACE PROCEDURE sp_atualizar_consulta(
     p_id_consulta      INTEGER,
-    p_id_medico        INTEGER      DEFAULT NULL,   -- novo
+    p_id_medico        INTEGER      DEFAULT NULL,
     p_status           VARCHAR(20)  DEFAULT NULL,
-    p_data_hora        TIMESTAMP    DEFAULT NULL,
+    p_data_hora        TIMESTAMPTZ  DEFAULT NULL,
     p_modalidade       VARCHAR(30)  DEFAULT NULL,
-    p_triagem_sintomas VARCHAR(100) DEFAULT NULL
+    p_triagem_sintomas VARCHAR(500) DEFAULT NULL
 )
 LANGUAGE plpgsql
 AS $$
+DECLARE
+    v_atual           Consulta%ROWTYPE;
+    v_novo_medico     INTEGER;
+    v_nova_data       TIMESTAMPTZ;
+    v_nova_modalidade VARCHAR(30);
+    v_novo_status     VARCHAR(20);
 BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM Consulta
-        WHERE id_consulta = p_id_consulta AND situacao = TRUE
-    ) THEN
+    -- FOR UPDATE trava a linha até o fim da transação (evita duas edições ao mesmo tempo)
+    SELECT * INTO v_atual
+    FROM Consulta
+    WHERE id_consulta = p_id_consulta AND situacao = TRUE
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'Consulta não encontrada ou inativa. ID: %', p_id_consulta;
     END IF;
 
-    IF EXISTS (
-        SELECT 1 FROM Consulta
-        WHERE id_consulta = p_id_consulta
-          AND status IN ('Concluido', 'Cancelado')
-    ) THEN
-        RAISE EXCEPTION 'Não é possível alterar uma consulta concluída ou cancelada.';
+    IF v_atual.status IN ('Concluido', 'Cancelado') THEN
+        RAISE EXCEPTION 'Não é possível alterar uma consulta %.',
+            CASE v_atual.status WHEN 'Concluido' THEN 'concluída' ELSE 'cancelada' END;
     END IF;
 
-    IF p_status IS NOT NULL AND p_status NOT IN ('Pendente', 'Confirmado', 'Concluido', 'Cancelado') THEN
-        RAISE EXCEPTION 'Status inválido: %. Use Pendente, Confirmado, Concluido ou Cancelado.', p_status;
+    v_novo_medico     := COALESCE(p_id_medico, v_atual.id_medico);
+    v_nova_data       := COALESCE(p_data_hora, v_atual.data_hora);
+    v_nova_modalidade := COALESCE(p_modalidade, v_atual.modalidade);
+    v_novo_status     := COALESCE(p_status, v_atual.status);
+
+    -- Transições de status permitidas
+    IF v_novo_status NOT IN ('Pendente', 'Confirmado', 'Concluido', 'Cancelado') THEN
+        RAISE EXCEPTION 'Status inválido: %. Use Pendente, Confirmado, Concluido ou Cancelado.', v_novo_status;
     END IF;
 
-    -- Verifica se o novo médico existe
-    IF p_id_medico IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM Medico WHERE id_medico = p_id_medico
-    ) THEN
-        RAISE EXCEPTION 'Médico não encontrado. ID: %', p_id_medico;
+    IF v_atual.status = 'Pendente' AND v_novo_status = 'Concluido' THEN
+        RAISE EXCEPTION 'Confirme a consulta antes de concluí-la.';
     END IF;
 
-    -- Verifica conflito de horário do novo médico
-    IF p_id_medico IS NOT NULL AND EXISTS (
-        SELECT 1 FROM Consulta
-        WHERE id_medico = p_id_medico
-          AND data_hora = COALESCE(p_data_hora, (SELECT data_hora FROM Consulta WHERE id_consulta = p_id_consulta))
-          AND status NOT IN ('Cancelado')
-          AND situacao = TRUE
-          AND id_consulta <> p_id_consulta
+    IF v_atual.status = 'Confirmado' AND v_novo_status = 'Pendente' THEN
+        RAISE EXCEPTION 'Uma consulta confirmada não pode voltar para pendente. Cancele e agende novamente, se necessário.';
+    END IF;
+
+    IF v_novo_status = 'Concluido' AND v_atual.data_hora > now() THEN
+        RAISE EXCEPTION 'Só é possível concluir a consulta depois do horário marcado.';
+    END IF;
+
+    -- Consulta confirmada não pode ser remarcada
+    IF v_atual.status = 'Confirmado' AND (
+        v_novo_medico <> v_atual.id_medico OR
+        v_nova_data <> v_atual.data_hora OR
+        v_nova_modalidade <> v_atual.modalidade
     ) THEN
-        RAISE EXCEPTION 'Novo médico já possui consulta agendada neste horário.';
+        RAISE EXCEPTION 'Consulta confirmada não pode ter médico, data/hora ou modalidade alterados. Cancele e agende novamente, se necessário.';
+    END IF;
+
+    -- Se mudou médico ou horário, confere de novo a agenda
+    IF v_novo_medico <> v_atual.id_medico OR v_nova_data <> v_atual.data_hora THEN
+        CALL sp_verificar_horario(v_atual.id_paciente, v_novo_medico, v_nova_data, p_id_consulta);
     END IF;
 
     UPDATE Consulta
     SET
-        id_medico        = COALESCE(p_id_medico,        id_medico),
-        status           = COALESCE(p_status,           status),
-        data_hora        = COALESCE(p_data_hora,        data_hora),
-        modalidade       = COALESCE(p_modalidade,       modalidade),
+        id_medico        = v_novo_medico,
+        status           = v_novo_status,
+        data_hora        = v_nova_data,
+        modalidade       = v_nova_modalidade,
         triagem_sintomas = COALESCE(p_triagem_sintomas, triagem_sintomas)
     WHERE id_consulta = p_id_consulta;
 
-    RAISE NOTICE 'Consulta % atualizada com sucesso.', p_id_consulta;
-
 EXCEPTION
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'Médico já possui consulta agendada neste horário (cada consulta dura 30 minutos).';
     WHEN check_violation THEN
-        RAISE EXCEPTION 'Valor inválido para modalidade.';
-    WHEN foreign_key_violation THEN
-        RAISE EXCEPTION 'Médico não encontrado.';
+        RAISE EXCEPTION 'Modalidade inválida. Use Pessoalmente ou Telemedicina.';
 END;
 $$;
 
-
-
------------------------------------------------------------------------------------------
-
-
-
+-- 11. Cancelar consulta
+-- A consulta continua no histórico (situacao = TRUE), só o status muda para Cancelado.
 CREATE OR REPLACE PROCEDURE sp_cancelar_consulta(
     p_id_consulta INTEGER
 )
 LANGUAGE plpgsql
 AS $$
+DECLARE
+    v_status VARCHAR(20);
 BEGIN
-    -- Verifica se a consulta existe e está ativa
-    IF NOT EXISTS (
-        SELECT 1 FROM Consulta
-        WHERE id_consulta = p_id_consulta AND situacao = TRUE
-    ) THEN
-        RAISE EXCEPTION 'Consulta não encontrada ou já inativa. ID: %', p_id_consulta;
+    SELECT status INTO v_status
+    FROM Consulta
+    WHERE id_consulta = p_id_consulta AND situacao = TRUE
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Consulta não encontrada ou inativa. ID: %', p_id_consulta;
     END IF;
 
-    -- Impede cancelar consulta já concluída
-    IF EXISTS (
-        SELECT 1 FROM Consulta
-        WHERE id_consulta = p_id_consulta AND status = 'Concluido'
-    ) THEN
+    IF v_status = 'Concluido' THEN
         RAISE EXCEPTION 'Não é possível cancelar uma consulta já concluída.';
     END IF;
 
-    -- Impede cancelar consulta já cancelada
-    IF EXISTS (
-        SELECT 1 FROM Consulta
-        WHERE id_consulta = p_id_consulta AND status = 'Cancelado'
-    ) THEN
-        RAISE EXCEPTION 'Consulta já está cancelada. ID: %', p_id_consulta;
+    IF v_status = 'Cancelado' THEN
+        RAISE EXCEPTION 'Esta consulta já está cancelada.';
     END IF;
 
     UPDATE Consulta
-    SET
-        status   = 'Cancelado',
-        situacao = FALSE
+    SET status = 'Cancelado'
     WHERE id_consulta = p_id_consulta;
-
-    RAISE NOTICE 'Consulta % cancelada com sucesso.', p_id_consulta;
 END;
 $$;
 
+
+-- ==========================================
+-- USUÁRIOS (gerenciados pelo ADMIN)
+-- - O e-mail é único (sempre em minúsculas).
+-- - ADMIN não tem vínculo; MEDICO aponta para um médico ativo; PACIENTE para um paciente ativo.
+-- - Cada médico/paciente tem no máximo um usuário.
+-- - Sempre deve sobrar pelo menos um ADMIN ativo.
+-- - A senha chega com o hash bcrypt gerado pelo back-end.
+-- ==========================================
+
+-- Confere o vínculo do usuário com o perfil (p_id_usuario NULL = usuário novo)
+CREATE OR REPLACE PROCEDURE sp_validar_vinculo_usuario(
+    p_id_usuario  INTEGER,
+    p_email       VARCHAR(255),
+    p_role        VARCHAR(20),
+    p_id_medico   INTEGER,
+    p_id_paciente INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF p_role NOT IN ('ADMIN', 'MEDICO', 'PACIENTE') THEN
+        RAISE EXCEPTION 'Perfil inválido. Use ADMIN, MEDICO ou PACIENTE.';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM Usuario
+               WHERE email = lower(p_email)
+                 AND id_usuario IS DISTINCT FROM p_id_usuario) THEN
+        RAISE EXCEPTION 'E-mail já cadastrado.';
+    END IF;
+
+    IF p_role = 'MEDICO' THEN
+        IF NOT EXISTS (SELECT 1 FROM Medico WHERE id_medico = p_id_medico AND situacao = TRUE) THEN
+            RAISE EXCEPTION 'Médico não encontrado ou inativo.';
+        END IF;
+        IF EXISTS (SELECT 1 FROM Usuario
+                   WHERE id_medico = p_id_medico
+                     AND id_usuario IS DISTINCT FROM p_id_usuario) THEN
+            RAISE EXCEPTION 'Este médico já está vinculado a outro usuário.';
+        END IF;
+    END IF;
+
+    IF p_role = 'PACIENTE' THEN
+        IF NOT EXISTS (SELECT 1 FROM Paciente WHERE id_paciente = p_id_paciente AND situacao = TRUE) THEN
+            RAISE EXCEPTION 'Paciente não encontrado ou inativo.';
+        END IF;
+        IF EXISTS (SELECT 1 FROM Usuario
+                   WHERE id_paciente = p_id_paciente
+                     AND id_usuario IS DISTINCT FROM p_id_usuario) THEN
+            RAISE EXCEPTION 'Este paciente já está vinculado a outro usuário.';
+        END IF;
+    END IF;
+END;
+$$;
+
+-- Impede que o sistema fique sem nenhum ADMIN ativo
+-- (chamada antes de desativar um usuário ou de tirar o perfil ADMIN dele)
+CREATE OR REPLACE PROCEDURE sp_garantir_admin_ativo(
+    p_id_usuario INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM Usuario WHERE id_usuario = p_id_usuario AND role = 'ADMIN' AND situacao = TRUE)
+       AND NOT EXISTS (SELECT 1 FROM Usuario
+                       WHERE role = 'ADMIN' AND situacao = TRUE AND id_usuario <> p_id_usuario) THEN
+        RAISE EXCEPTION 'O sistema precisa de pelo menos um administrador ativo.';
+    END IF;
+END;
+$$;
+
+-- Cadastra um usuário
+CREATE OR REPLACE PROCEDURE sp_cadastrar_usuario(
+    p_email       VARCHAR(255),
+    p_senha_hash  VARCHAR(255),
+    p_role        VARCHAR(20),
+    p_id_medico   INTEGER,
+    p_id_paciente INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    CALL sp_validar_vinculo_usuario(NULL, p_email, p_role, p_id_medico, p_id_paciente);
+
+    INSERT INTO Usuario (email, senha, role, id_medico, id_paciente)
+    VALUES (
+        lower(p_email),
+        p_senha_hash,
+        p_role,
+        CASE WHEN p_role = 'MEDICO' THEN p_id_medico END,
+        CASE WHEN p_role = 'PACIENTE' THEN p_id_paciente END
+    );
+
+EXCEPTION
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'E-mail já cadastrado ou vínculo já usado por outro usuário.';
+END;
+$$;
+
+-- Atualiza e-mail, perfil e vínculo (a senha tem procedure própria)
+CREATE OR REPLACE PROCEDURE sp_atualizar_usuario(
+    p_id_usuario  INTEGER,
+    p_email       VARCHAR(255),
+    p_role        VARCHAR(20),
+    p_id_medico   INTEGER,
+    p_id_paciente INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM Usuario WHERE id_usuario = p_id_usuario) THEN
+        RAISE EXCEPTION 'Usuário não encontrado. ID: %', p_id_usuario;
+    END IF;
+
+    IF p_role <> 'ADMIN' THEN
+        CALL sp_garantir_admin_ativo(p_id_usuario);
+    END IF;
+
+    CALL sp_validar_vinculo_usuario(p_id_usuario, p_email, p_role, p_id_medico, p_id_paciente);
+
+    UPDATE Usuario
+    SET
+        email       = lower(p_email),
+        role        = p_role,
+        id_medico   = CASE WHEN p_role = 'MEDICO' THEN p_id_medico END,
+        id_paciente = CASE WHEN p_role = 'PACIENTE' THEN p_id_paciente END
+    WHERE id_usuario = p_id_usuario;
+
+EXCEPTION
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'E-mail já cadastrado ou vínculo já usado por outro usuário.';
+END;
+$$;
+
+-- Ativa ou desativa o acesso do usuário (não apaga o registro)
+CREATE OR REPLACE PROCEDURE sp_alterar_situacao_usuario(
+    p_id_usuario INTEGER,
+    p_situacao   BOOLEAN
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_role        VARCHAR(20);
+    v_id_medico   INTEGER;
+    v_id_paciente INTEGER;
+BEGIN
+    SELECT role, id_medico, id_paciente INTO v_role, v_id_medico, v_id_paciente
+    FROM Usuario
+    WHERE id_usuario = p_id_usuario;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Usuário não encontrado. ID: %', p_id_usuario;
+    END IF;
+
+    IF p_situacao = FALSE THEN
+        CALL sp_garantir_admin_ativo(p_id_usuario);
+    END IF;
+
+    -- Não reativa o login de um médico/paciente que foi removido do sistema
+    IF p_situacao = TRUE AND v_role = 'MEDICO'
+       AND NOT EXISTS (SELECT 1 FROM Medico WHERE id_medico = v_id_medico AND situacao = TRUE) THEN
+        RAISE EXCEPTION 'Não é possível ativar: o médico vinculado está inativo.';
+    END IF;
+
+    IF p_situacao = TRUE AND v_role = 'PACIENTE'
+       AND NOT EXISTS (SELECT 1 FROM Paciente WHERE id_paciente = v_id_paciente AND situacao = TRUE) THEN
+        RAISE EXCEPTION 'Não é possível ativar: o paciente vinculado está inativo.';
+    END IF;
+
+    UPDATE Usuario SET situacao = p_situacao WHERE id_usuario = p_id_usuario;
+END;
+$$;
+
+-- Redefine a senha (feito pelo ADMIN quando o usuário esquece)
+CREATE OR REPLACE PROCEDURE sp_redefinir_senha_usuario(
+    p_id_usuario INTEGER,
+    p_senha_hash VARCHAR(255)
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE Usuario SET senha = p_senha_hash WHERE id_usuario = p_id_usuario;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Usuário não encontrado. ID: %', p_id_usuario;
+    END IF;
+END;
+$$;
+
+-- >>>>> create_inserts.sql
+-- ==========================================
+-- 4. INSERÇÃO DOS DADOS DE DEMONSTRAÇÃO (DML)
+-- Nomes, CPFs e e-mails são FICTÍCIOS.
+-- Senhas de demonstração (o banco guarda só o hash bcrypt):
+--   ADMIN    -> admin@medflow.com     / Admin@123
+--   MÉDICOS  -> <email>@medflow.com   / Medico@123
+--   PACIENTES-> <email>@email.com     / Paciente@123
+-- :senha('...') NÃO é SQL: o banco.mjs troca pelo hash bcrypt na hora de executar.
+-- Para mudar uma senha, mude o texto aqui e rode montar + executar (ou seed).
+-- ==========================================
+
+-- Pacientes
+-- O CPF é gravado cifrado (cpf_cripto) e com hash (cpf_hash), nunca em texto.
+-- :cpf_cripto(...) e :cpf_hash(...) NÃO são SQL: o "node scripts/banco.mjs executar"
+-- troca esses marcadores pelos bytes gerados com a CPF_KEY do .env (a mesma do back-end).
+-- Por isso o init.sql deve ser executado pelo banco.mjs, e não direto no pgAdmin/psql.
+INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento) VALUES
+('Ana Beatriz Silva', :cpf_cripto(12345678909), :cpf_hash(12345678909), '11984521736', '1990-05-15'),
+('Carlos Eduardo Souza', :cpf_cripto(23456789092), :cpf_hash(23456789092), '21972635481', '1985-10-20'),
+('Mariana Luz Ferreira', :cpf_cripto(34567890175), :cpf_hash(34567890175), '31991827364', '1992-03-12'),
+('Ricardo Alves Pereira', :cpf_cripto(45678901249), :cpf_hash(45678901249), '41988223344', '1978-07-25'),
+('Juliana Costa Moraes', :cpf_cripto(56789012303), :cpf_hash(56789012303), '51981112233', '2000-12-05'),
+('Fernando Gomes Lima', :cpf_cripto(67890123469), :cpf_hash(67890123469), '61995556677', '1988-01-30'),
+('Patrícia Rocha Santos', :cpf_cripto(78901234505), :cpf_hash(78901234505), '71987778899', '1995-09-18'),
+('Lucas Mendes Vieira', :cpf_cripto(89012345642), :cpf_hash(89012345642), '81992223311', '1982-06-14'),
+('Beatriz Antunes Melo', :cpf_cripto(90123456770), :cpf_hash(90123456770), '91983334422', '1991-11-22'),
+('Gustavo Henrique Paz', :cpf_cripto(01234567890), :cpf_hash(01234567890), '48994445566', '1975-04-10');
+
+-- Médicos
+INSERT INTO Medico (nome, crm, especialidade, valor_consulta) VALUES
+('Dr. Rafael Moura', '123456/SP', 'Cardiologia', 450.00),
+('Dra. Helena Duarte', '234567/SP', 'Cardiologia', 500.00),
+('Dr. Tiago Ramos', '345678/SP', 'Clínica Geral', 350.00),
+('Dra. Camila Nogueira', '456789/SP', 'Dermatologia', 380.00),
+('Dr. Bruno Teixeira', '567890/SP', 'Urologia', 550.00),
+('Dra. Larissa Prado', '678901/RJ', 'Pneumologia', 400.00),
+('Dr. Eduardo Barros', '789012/RJ', 'Neurologia', 650.00),
+('Dra. Sofia Martins', '890123/SP', 'Pediatria', 320.00),
+('Dr. André Carvalho', '901234/SP', 'Ortopedia', 480.00),
+('Dra. Renata Lopes', '012345/SP', 'Ginecologia', 420.00);
+
+-- Usuário administrador
+INSERT INTO Usuario (email, senha, role) VALUES
+('admin@medflow.com', :senha('Admin@123'), 'ADMIN');
+
+-- Usuários dos médicos (IDs 1 a 10)
+INSERT INTO Usuario (email, senha, role, id_medico) VALUES
+('rafael.moura@medflow.com', :senha('Medico@123'), 'MEDICO', 1),
+('helena.duarte@medflow.com', :senha('Medico@123'), 'MEDICO', 2),
+('tiago.ramos@medflow.com', :senha('Medico@123'), 'MEDICO', 3),
+('camila.nogueira@medflow.com', :senha('Medico@123'), 'MEDICO', 4),
+('bruno.teixeira@medflow.com', :senha('Medico@123'), 'MEDICO', 5),
+('larissa.prado@medflow.com', :senha('Medico@123'), 'MEDICO', 6),
+('eduardo.barros@medflow.com', :senha('Medico@123'), 'MEDICO', 7),
+('sofia.martins@medflow.com', :senha('Medico@123'), 'MEDICO', 8),
+('andre.carvalho@medflow.com', :senha('Medico@123'), 'MEDICO', 9),
+('renata.lopes@medflow.com', :senha('Medico@123'), 'MEDICO', 10);
+
+-- Usuários dos pacientes (IDs 1 a 10)
+INSERT INTO Usuario (email, senha, role, id_paciente) VALUES
+('ana.beatriz@email.com', :senha('Paciente@123'), 'PACIENTE', 1),
+('carlos.souza@email.com', :senha('Paciente@123'), 'PACIENTE', 2),
+('mariana.ferreira@email.com', :senha('Paciente@123'), 'PACIENTE', 3),
+('ricardo.pereira@email.com', :senha('Paciente@123'), 'PACIENTE', 4),
+('juliana.moraes@email.com', :senha('Paciente@123'), 'PACIENTE', 5),
+('fernando.lima@email.com', :senha('Paciente@123'), 'PACIENTE', 6),
+('patricia.santos@email.com', :senha('Paciente@123'), 'PACIENTE', 7),
+('lucas.vieira@email.com', :senha('Paciente@123'), 'PACIENTE', 8),
+('beatriz.melo@email.com', :senha('Paciente@123'), 'PACIENTE', 9),
+('gustavo.paz@email.com', :senha('Paciente@123'), 'PACIENTE', 10);
+
+-- Consultas
+-- As datas são calculadas a partir do dia em que o script é executado,
+-- assim sempre existem consultas futuras (para agendar/editar) e passadas (para concluir).
+-- dia(n, 'HH:MM') = n dias a partir de hoje, no horário de Brasília.
+CREATE OR REPLACE FUNCTION pg_temp.dia(n INTEGER, hora TIME)
+RETURNS TIMESTAMPTZ
+LANGUAGE SQL
+AS $$ SELECT ((CURRENT_DATE + n) + hora) AT TIME ZONE 'America/Sao_Paulo' $$;
+
+INSERT INTO Consulta (id_paciente, id_medico, data_hora, status, modalidade, triagem_sintomas) VALUES
+-- Passadas
+(8, 8, pg_temp.dia(-10, '10:00'), 'Concluido',  'Pessoalmente', 'Acompanhamento de rotina'),
+(4, 4, pg_temp.dia(-5,  '08:30'), 'Cancelado',  'Pessoalmente', 'Manchas na pele'),
+(1, 3, pg_temp.dia(-2,  '14:00'), 'Confirmado', 'Pessoalmente', 'Febre e dor de garganta'),
+-- Futuras
+(1, 1, pg_temp.dia(1,  '14:30'), 'Confirmado', 'Pessoalmente', 'Dor no peito e cansaço excessivo'),
+(2, 2, pg_temp.dia(2,  '09:00'), 'Pendente',   'Pessoalmente', 'Palpitação e tontura'),
+(3, 3, pg_temp.dia(2,  '10:30'), 'Confirmado', 'Telemedicina', 'Febre persistente e dor de garganta'),
+(5, 5, pg_temp.dia(3,  '15:00'), 'Pendente',   'Pessoalmente', 'Dificuldade urinária'),
+(6, 6, pg_temp.dia(4,  '16:30'), 'Pendente',   'Telemedicina', 'Falta de ar e tosse seca'),
+(7, 7, pg_temp.dia(5,  '11:00'), 'Confirmado', 'Pessoalmente', 'Dores de cabeça intensas'),
+(9, 9, pg_temp.dia(6,  '13:30'), 'Pendente',   'Pessoalmente', 'Dor no joelho após corrida'),
+(10, 10, pg_temp.dia(7, '09:30'), 'Pendente',  'Pessoalmente', 'Consulta de rotina');
