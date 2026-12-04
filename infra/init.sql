@@ -631,6 +631,195 @@ BEGIN
 END;
 $$;
 
+
+-- ==========================================
+-- USUÁRIOS (gerenciados pelo ADMIN)
+-- - O e-mail é único (sempre em minúsculas).
+-- - ADMIN não tem vínculo; MEDICO aponta para um médico ativo; PACIENTE para um paciente ativo.
+-- - Cada médico/paciente tem no máximo um usuário.
+-- - Sempre deve sobrar pelo menos um ADMIN ativo.
+-- - A senha chega com o hash bcrypt gerado pelo back-end.
+-- ==========================================
+
+-- Confere o vínculo do usuário com o perfil (p_id_usuario NULL = usuário novo)
+CREATE OR REPLACE PROCEDURE sp_validar_vinculo_usuario(
+    p_id_usuario  INTEGER,
+    p_email       VARCHAR(255),
+    p_role        VARCHAR(20),
+    p_id_medico   INTEGER,
+    p_id_paciente INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF p_role NOT IN ('ADMIN', 'MEDICO', 'PACIENTE') THEN
+        RAISE EXCEPTION 'Perfil inválido. Use ADMIN, MEDICO ou PACIENTE.';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM Usuario
+               WHERE email = lower(p_email)
+                 AND id_usuario IS DISTINCT FROM p_id_usuario) THEN
+        RAISE EXCEPTION 'E-mail já cadastrado.';
+    END IF;
+
+    IF p_role = 'MEDICO' THEN
+        IF NOT EXISTS (SELECT 1 FROM Medico WHERE id_medico = p_id_medico AND situacao = TRUE) THEN
+            RAISE EXCEPTION 'Médico não encontrado ou inativo.';
+        END IF;
+        IF EXISTS (SELECT 1 FROM Usuario
+                   WHERE id_medico = p_id_medico
+                     AND id_usuario IS DISTINCT FROM p_id_usuario) THEN
+            RAISE EXCEPTION 'Este médico já está vinculado a outro usuário.';
+        END IF;
+    END IF;
+
+    IF p_role = 'PACIENTE' THEN
+        IF NOT EXISTS (SELECT 1 FROM Paciente WHERE id_paciente = p_id_paciente AND situacao = TRUE) THEN
+            RAISE EXCEPTION 'Paciente não encontrado ou inativo.';
+        END IF;
+        IF EXISTS (SELECT 1 FROM Usuario
+                   WHERE id_paciente = p_id_paciente
+                     AND id_usuario IS DISTINCT FROM p_id_usuario) THEN
+            RAISE EXCEPTION 'Este paciente já está vinculado a outro usuário.';
+        END IF;
+    END IF;
+END;
+$$;
+
+-- Impede que o sistema fique sem nenhum ADMIN ativo
+-- (chamada antes de desativar um usuário ou de tirar o perfil ADMIN dele)
+CREATE OR REPLACE PROCEDURE sp_garantir_admin_ativo(
+    p_id_usuario INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM Usuario WHERE id_usuario = p_id_usuario AND role = 'ADMIN' AND situacao = TRUE)
+       AND NOT EXISTS (SELECT 1 FROM Usuario
+                       WHERE role = 'ADMIN' AND situacao = TRUE AND id_usuario <> p_id_usuario) THEN
+        RAISE EXCEPTION 'O sistema precisa de pelo menos um administrador ativo.';
+    END IF;
+END;
+$$;
+
+-- Cadastra um usuário
+CREATE OR REPLACE PROCEDURE sp_cadastrar_usuario(
+    p_email       VARCHAR(255),
+    p_senha_hash  VARCHAR(255),
+    p_role        VARCHAR(20),
+    p_id_medico   INTEGER,
+    p_id_paciente INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    CALL sp_validar_vinculo_usuario(NULL, p_email, p_role, p_id_medico, p_id_paciente);
+
+    INSERT INTO Usuario (email, senha, role, id_medico, id_paciente)
+    VALUES (
+        lower(p_email),
+        p_senha_hash,
+        p_role,
+        CASE WHEN p_role = 'MEDICO' THEN p_id_medico END,
+        CASE WHEN p_role = 'PACIENTE' THEN p_id_paciente END
+    );
+
+EXCEPTION
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'E-mail já cadastrado ou vínculo já usado por outro usuário.';
+END;
+$$;
+
+-- Atualiza e-mail, perfil e vínculo (a senha tem procedure própria)
+CREATE OR REPLACE PROCEDURE sp_atualizar_usuario(
+    p_id_usuario  INTEGER,
+    p_email       VARCHAR(255),
+    p_role        VARCHAR(20),
+    p_id_medico   INTEGER,
+    p_id_paciente INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM Usuario WHERE id_usuario = p_id_usuario) THEN
+        RAISE EXCEPTION 'Usuário não encontrado. ID: %', p_id_usuario;
+    END IF;
+
+    IF p_role <> 'ADMIN' THEN
+        CALL sp_garantir_admin_ativo(p_id_usuario);
+    END IF;
+
+    CALL sp_validar_vinculo_usuario(p_id_usuario, p_email, p_role, p_id_medico, p_id_paciente);
+
+    UPDATE Usuario
+    SET
+        email       = lower(p_email),
+        role        = p_role,
+        id_medico   = CASE WHEN p_role = 'MEDICO' THEN p_id_medico END,
+        id_paciente = CASE WHEN p_role = 'PACIENTE' THEN p_id_paciente END
+    WHERE id_usuario = p_id_usuario;
+
+EXCEPTION
+    WHEN unique_violation THEN
+        RAISE EXCEPTION 'E-mail já cadastrado ou vínculo já usado por outro usuário.';
+END;
+$$;
+
+-- Ativa ou desativa o acesso do usuário (não apaga o registro)
+CREATE OR REPLACE PROCEDURE sp_alterar_situacao_usuario(
+    p_id_usuario INTEGER,
+    p_situacao   BOOLEAN
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_role        VARCHAR(20);
+    v_id_medico   INTEGER;
+    v_id_paciente INTEGER;
+BEGIN
+    SELECT role, id_medico, id_paciente INTO v_role, v_id_medico, v_id_paciente
+    FROM Usuario
+    WHERE id_usuario = p_id_usuario;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Usuário não encontrado. ID: %', p_id_usuario;
+    END IF;
+
+    IF p_situacao = FALSE THEN
+        CALL sp_garantir_admin_ativo(p_id_usuario);
+    END IF;
+
+    -- Não reativa o login de um médico/paciente que foi removido do sistema
+    IF p_situacao = TRUE AND v_role = 'MEDICO'
+       AND NOT EXISTS (SELECT 1 FROM Medico WHERE id_medico = v_id_medico AND situacao = TRUE) THEN
+        RAISE EXCEPTION 'Não é possível ativar: o médico vinculado está inativo.';
+    END IF;
+
+    IF p_situacao = TRUE AND v_role = 'PACIENTE'
+       AND NOT EXISTS (SELECT 1 FROM Paciente WHERE id_paciente = v_id_paciente AND situacao = TRUE) THEN
+        RAISE EXCEPTION 'Não é possível ativar: o paciente vinculado está inativo.';
+    END IF;
+
+    UPDATE Usuario SET situacao = p_situacao WHERE id_usuario = p_id_usuario;
+END;
+$$;
+
+-- Redefine a senha (feito pelo ADMIN quando o usuário esquece)
+CREATE OR REPLACE PROCEDURE sp_redefinir_senha_usuario(
+    p_id_usuario INTEGER,
+    p_senha_hash VARCHAR(255)
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE Usuario SET senha = p_senha_hash WHERE id_usuario = p_id_usuario;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Usuário não encontrado. ID: %', p_id_usuario;
+    END IF;
+END;
+$$;
+
 -- >>>>> create_inserts.sql
 -- ==========================================
 -- 4. INSERÇÃO DOS DADOS DE DEMONSTRAÇÃO (DML)

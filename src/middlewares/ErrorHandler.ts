@@ -50,7 +50,11 @@ export function errorHandler(erro: unknown, req: Request, res: Response, _next: 
         const mensagem = (restricao && RESTRICOES[restricao]) || ERROS_POSTGRES[codigo].mensagem;
         // Conflito de agenda ou duplicidade vindos das procedures viram 409
         const texto = mensagem ?? (erro as Error).message;
-        const statusFinal = codigo === "P0001" && /já possui consulta|conflito|já cadastrad/i.test(texto) ? 409 : status;
+        const statusFinal =
+            codigo !== "P0001" ? status :
+            /já possui consulta|conflito|já cadastrad|já está vinculad|vínculo já usado/i.test(texto) ? 409 :
+            /^Usuário não encontrado/i.test(texto) ? 404 :
+            status;
         return res.status(statusFinal).json({ mensagem: texto });
     }
 

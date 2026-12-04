@@ -12,6 +12,10 @@ import { pacienteSchema } from "./validation/paciente.js";
 import { medicoSchema } from "./validation/medico.js";
 import { cadastroSchema } from "./validation/cadastro.js";
 import { novaConsultaSchema, atualizarConsultaSchema } from "./validation/consulta.js";
+import UsuarioController from "./controller/UsuarioController.js";
+import {
+    novoUsuarioSchema, atualizarUsuarioSchema, situacaoUsuarioSchema, senhaUsuarioSchema
+} from "./validation/usuario.js";
 
 const router = Router();
 
@@ -71,5 +75,13 @@ router.post("/api/consultas", logado, permitir('ADMIN', 'PACIENTE'), validar(nov
 router.put("/api/consultas/:idConsulta", logado, permitir('ADMIN', 'MEDICO'), validar(atualizarConsultaSchema), ConsultaController.atualizar);
 // Cancelar — ADMIN ou PACIENTE (só as próprias pendentes)
 router.delete("/api/consultas/:idConsulta", logado, permitir('ADMIN', 'PACIENTE'), ConsultaController.remover);
+
+// Usuários (logins) — só ADMIN
+router.get("/api/usuarios", logado, admin, UsuarioController.todos);
+router.get("/api/usuarios/:idUsuario", logado, admin, UsuarioController.usuario);
+router.post("/api/usuarios", logado, admin, validar(novoUsuarioSchema), UsuarioController.novo);
+router.put("/api/usuarios/:idUsuario", logado, admin, validar(atualizarUsuarioSchema), UsuarioController.atualizar);
+router.patch("/api/usuarios/:idUsuario/situacao", logado, admin, validar(situacaoUsuarioSchema), UsuarioController.alterarSituacao);
+router.patch("/api/usuarios/:idUsuario/senha", logado, admin, validar(senhaUsuarioSchema), UsuarioController.redefinirSenha);
 
 export { router };

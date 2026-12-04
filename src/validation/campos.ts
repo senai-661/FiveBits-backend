@@ -104,12 +104,21 @@ export const valorConsulta = z.preprocess(
         .max(9999.99, "O valor da consulta deve ser no máximo R$ 9.999,99.")
 );
 
-/** ID numérico positivo (aceita "3" ou 3). */
+/** "" e null viram undefined; "3" vira 3. */
+const paraId = (valor: unknown) =>
+    valor === "" || valor === null ? undefined : typeof valor === "string" ? Number(valor) : valor;
+
+/** ID numérico positivo obrigatório (aceita "3" ou 3). */
 export const id = (obrigatorio: string, invalido: string) =>
-    z.preprocess(
-        (valor) => (valor === "" || valor === null ? undefined : typeof valor === "string" ? Number(valor) : valor),
-        z.number(mensagens(obrigatorio, invalido)).int(invalido).positive(invalido)
-    );
+    z.preprocess(paraId, z.number(mensagens(obrigatorio, invalido)).int(invalido).positive(invalido));
+
+/**
+ * ID opcional: aceita ausente, null ou "" (viram undefined).
+ * Precisa ser separado do id(): um .optional() por fora do preprocess
+ * só aceita undefined, e o front manda null quando não há vínculo.
+ */
+export const idOpcional = (invalido: string) =>
+    z.preprocess(paraId, z.number({ error: invalido }).int(invalido).positive(invalido).optional());
 
 /** Situação (ativo/inativo), opcional. */
 export const situacao = z.boolean({ error: "A situação deve ser verdadeiro ou falso." }).optional();

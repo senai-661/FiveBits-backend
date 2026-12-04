@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { corpo, id } from "./campos.js";
+import { corpo, id, idOpcional } from "./campos.js";
 
 const STATUS = ["Pendente", "Confirmado", "Concluido", "Cancelado"] as const;
 const MODALIDADES = ["Pessoalmente", "Telemedicina"] as const;
@@ -22,7 +22,7 @@ function achatarIds(valor: unknown): unknown {
     };
 }
 
-const idPaciente = id("Selecione o paciente.", "Paciente inválido.");
+const idPaciente = idOpcional("Paciente inválido.");
 const idMedico = id("Selecione o médico.", "Médico inválido.");
 
 /** Data/hora em qualquer formato ISO; vira Date. */
@@ -53,7 +53,7 @@ const triagemSintomas = z
 export const novaConsultaSchema = z.preprocess(
     achatarIds,
     corpo({
-        idPaciente: idPaciente.optional(),
+        idPaciente,
         idMedico,
         dataHora: dataHora.refine(
             (data) => data.getTime() > Date.now(),
@@ -72,8 +72,8 @@ export const novaConsultaSchema = z.preprocess(
 export const atualizarConsultaSchema = z.preprocess(
     achatarIds,
     corpo({
-        idPaciente: idPaciente.optional(),
-        idMedico: idMedico.optional(),
+        idPaciente,
+        idMedico: idOpcional("Médico inválido."),
         dataHora: dataHora.optional(),
         modalidade: modalidade.optional(),
         triagemSintomas: triagemSintomas.optional(),
