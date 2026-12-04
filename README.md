@@ -62,6 +62,10 @@ node scripts/banco.mjs seed       # só insere os dados de demonstração (banco
 ainda não tiver as tabelas, executa o `init.sql`. Se as tabelas já existem, não mexe em nada
 (nunca apaga); se só parte delas existe, apenas avisa para rodar o `executar`.
 
+**Zerar o banco e rodar:** `npm run dev:reset` roda `montar` + `executar` (apaga e recria tudo com os
+dados de demonstração) e depois sobe o back com o nodemon. Em banco remoto ele pede para digitar o nome
+do banco antes de apagar; se a confirmação falhar, o back não sobe.
+
 `seed` não apaga nada: roda só o `create_inserts.sql` numa transação e, se o banco já tiver dados,
 não insere nada. Os dois comandos aceitam `--env <arquivo>` para usar outro banco, por exemplo
 `node scripts/banco.mjs seed --env .env.nuvem` (arquivos `.env.*` ficam fora do git).

@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "nodemon",
+    "dev:reset": "node scripts/banco.mjs montar && node scripts/banco.mjs executar && nodemon",
     "build": "tsc",
     "start": "node dist/app.js",
     "test": "vitest run --project unit",
