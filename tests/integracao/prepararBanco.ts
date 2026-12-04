@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
  * ATENÇÃO: apaga tudo o que estiver nesse banco.
  */
 function recriarBanco(): void {
-    execFileSync(process.execPath, ["scripts/banco.mjs", "executar"], { stdio: "inherit" });
+    execFileSync(process.execPath, ["scripts/banco.mjs", "executar", "--sim"], { stdio: "inherit" });
 }
 
 export function setup(): void {

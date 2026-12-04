@@ -3,7 +3,8 @@
 -- ARQUIVO GERADO: não edite aqui. Edite os arquivos infra/create_*.sql
 -- e rode: node scripts/banco.mjs montar
 -- Para executar use: node scripts/banco.mjs executar
--- (ele troca os marcadores :cpf_cripto/:cpf_hash pelo CPF cifrado com a CPF_KEY do .env)
+-- (ele troca os marcadores :senha/:cpf_cripto/:cpf_hash do seed pelo hash bcrypt
+-- e pelo CPF cifrado com a CPF_KEY do .env)
 -- =====================================================================
 -- >>>>> create_tables.sql
 -- ==========================================
@@ -838,11 +839,12 @@ $$;
 -- ==========================================
 -- 4. INSERÇÃO DOS DADOS DE DEMONSTRAÇÃO (DML)
 -- Nomes, CPFs e e-mails são FICTÍCIOS.
--- Senhas guardadas como hash bcrypt. Senhas de demonstração:
+-- Senhas de demonstração (o banco guarda só o hash bcrypt):
 --   ADMIN    -> admin@medflow.com     / Admin@123
 --   MÉDICOS  -> <email>@medflow.com   / Medico@123
 --   PACIENTES-> <email>@email.com     / Paciente@123
--- Para gerar novos hashes: node scripts/gerarHashes.mjs "MinhaSenha"
+-- :senha('...') NÃO é SQL: o banco.mjs troca pelo hash bcrypt na hora de executar.
+-- Para mudar uma senha, mude o texto aqui e rode montar + executar (ou seed).
 -- ==========================================
 
 -- Pacientes
@@ -877,33 +879,33 @@ INSERT INTO Medico (nome, crm, especialidade, valor_consulta) VALUES
 
 -- Usuário administrador
 INSERT INTO Usuario (email, senha, role) VALUES
-('admin@medflow.com', '$2b$10$JIi77i5JAHJSUPDV3qTGguhL/b.nYPYfQaVWwXGOO6kSlZFlR3qF.', 'ADMIN');
+('admin@medflow.com', :senha('Admin@123'), 'ADMIN');
 
 -- Usuários dos médicos (IDs 1 a 10)
 INSERT INTO Usuario (email, senha, role, id_medico) VALUES
-('rafael.moura@medflow.com', '$2b$10$n9HP2Noa5tDkCdsm.mj/KeLHo21xdXdFUeLN0d.nbwC.26ED9YYbK', 'MEDICO', 1),
-('helena.duarte@medflow.com', '$2b$10$0n8.4wbyBdXi.kGsCE9v8emD5Z.27QpsR5TwgWmFfT5xT1VVGO7vK', 'MEDICO', 2),
-('tiago.ramos@medflow.com', '$2b$10$bER0tS5ZpAVO3cSO4gS4uu64j9LU6v59iTxN/CnNMgRGOiiMboocK', 'MEDICO', 3),
-('camila.nogueira@medflow.com', '$2b$10$gh3EHUzQJ9fEL4GGUhIpieple7vY5UXuJt4bRlXZ.pnSrnIAGxZ7K', 'MEDICO', 4),
-('bruno.teixeira@medflow.com', '$2b$10$AopWCO3W2SvYhH0RbwCn9uAUGoRHDD9pcWeGOxMciWJbHqLNiftU2', 'MEDICO', 5),
-('larissa.prado@medflow.com', '$2b$10$sRk2FL8ocELaAXlQGzRng.tcqzJHGYCONIoQZiiZI87X88VRh9T8W', 'MEDICO', 6),
-('eduardo.barros@medflow.com', '$2b$10$sWriMy7TBgKhxOpScE.y9OpHwUXvUmVsrhCn5MT7JgxGQGbldrw/a', 'MEDICO', 7),
-('sofia.martins@medflow.com', '$2b$10$sLunXARIDzvo1DNersX4H.pfkk6HsrJ7ugWN1ztusBmBj6ja29KvC', 'MEDICO', 8),
-('andre.carvalho@medflow.com', '$2b$10$c8JJ78uWlMwUvvW.YliNluu4bpypzzON8KIfUtX3GhXahzPRJ5CCC', 'MEDICO', 9),
-('renata.lopes@medflow.com', '$2b$10$Og9TVlibpnT.3.Pw.fgZSeAzu/gfx/8SdtRczuejIZc.ODwTt.6WW', 'MEDICO', 10);
+('rafael.moura@medflow.com', :senha('Medico@123'), 'MEDICO', 1),
+('helena.duarte@medflow.com', :senha('Medico@123'), 'MEDICO', 2),
+('tiago.ramos@medflow.com', :senha('Medico@123'), 'MEDICO', 3),
+('camila.nogueira@medflow.com', :senha('Medico@123'), 'MEDICO', 4),
+('bruno.teixeira@medflow.com', :senha('Medico@123'), 'MEDICO', 5),
+('larissa.prado@medflow.com', :senha('Medico@123'), 'MEDICO', 6),
+('eduardo.barros@medflow.com', :senha('Medico@123'), 'MEDICO', 7),
+('sofia.martins@medflow.com', :senha('Medico@123'), 'MEDICO', 8),
+('andre.carvalho@medflow.com', :senha('Medico@123'), 'MEDICO', 9),
+('renata.lopes@medflow.com', :senha('Medico@123'), 'MEDICO', 10);
 
 -- Usuários dos pacientes (IDs 1 a 10)
 INSERT INTO Usuario (email, senha, role, id_paciente) VALUES
-('ana.beatriz@email.com', '$2b$10$muDxClJXbtG01sGm7./vUOFBlDow6YVEA1FGSFKFvAS7Mdw.ATN1m', 'PACIENTE', 1),
-('carlos.souza@email.com', '$2b$10$y8a/2q355R0QH60TMa/60O55uP0AGD7Evv9aIeXssUJzWx7R0Gfj2', 'PACIENTE', 2),
-('mariana.ferreira@email.com', '$2b$10$hP0CcUEWuMxz7xYb7.G5vu24eestdiMxPhZ.oXz.enxBt9IgH9C2G', 'PACIENTE', 3),
-('ricardo.pereira@email.com', '$2b$10$Cg1UVq4Eq.0tL366h2ANL.LayXeJlp8dBIoZatn11VkbHO3uvI3Zy', 'PACIENTE', 4),
-('juliana.moraes@email.com', '$2b$10$iNsZgZfWTxkc4UAF.Lm9seUSaT9WGm1Qf1TInKE2x8kUOMsqkbSfK', 'PACIENTE', 5),
-('fernando.lima@email.com', '$2b$10$J7vmkJkSC6Pa.grdrcgdJ.YPvmtRtia1O/NslfsBJ1KUFbyiSEJsS', 'PACIENTE', 6),
-('patricia.santos@email.com', '$2b$10$AU7jTeY.fl/AfTuFW1njlOgCejCRTr54ww7RrYeNKUNLXEfxgAiIS', 'PACIENTE', 7),
-('lucas.vieira@email.com', '$2b$10$aHbF.IRmfd.8oDU2n1GBk.bdDF7g0xI0Z44cZFqIGrcEze.fYFyKu', 'PACIENTE', 8),
-('beatriz.melo@email.com', '$2b$10$ZGdUGXJWU/A2SLtKg0KciedSh4W4kFrTlxsI8ptbENz8HTJfObupa', 'PACIENTE', 9),
-('gustavo.paz@email.com', '$2b$10$gPXj5vlnS.5u4CaOU9sn0emofZY6x5LhvVo1OjafUCcTIXhhKG2ve', 'PACIENTE', 10);
+('ana.beatriz@email.com', :senha('Paciente@123'), 'PACIENTE', 1),
+('carlos.souza@email.com', :senha('Paciente@123'), 'PACIENTE', 2),
+('mariana.ferreira@email.com', :senha('Paciente@123'), 'PACIENTE', 3),
+('ricardo.pereira@email.com', :senha('Paciente@123'), 'PACIENTE', 4),
+('juliana.moraes@email.com', :senha('Paciente@123'), 'PACIENTE', 5),
+('fernando.lima@email.com', :senha('Paciente@123'), 'PACIENTE', 6),
+('patricia.santos@email.com', :senha('Paciente@123'), 'PACIENTE', 7),
+('lucas.vieira@email.com', :senha('Paciente@123'), 'PACIENTE', 8),
+('beatriz.melo@email.com', :senha('Paciente@123'), 'PACIENTE', 9),
+('gustavo.paz@email.com', :senha('Paciente@123'), 'PACIENTE', 10);
 
 -- Consultas
 -- As datas são calculadas a partir do dia em que o script é executado,

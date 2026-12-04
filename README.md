@@ -51,11 +51,30 @@ O banco é montado a partir dos arquivos em `infra/`:
 ```bash
 node scripts/banco.mjs montar     # gera o infra/init.sql a partir dos create_*.sql
 node scripts/banco.mjs executar   # roda o init.sql no banco do .env
+node scripts/banco.mjs seed       # só insere os dados de demonstração (banco com tabelas e vazio)
 ```
 
 > ⚠️ `executar` **apaga e recria todas as tabelas** e coloca os dados de demonstração.
-> Ele também troca os marcadores `:cpf_cripto(...)`/`:cpf_hash(...)` do seed pelo CPF cifrado com a `CPF_KEY`,
-> por isso o `init.sql` não roda direto no pgAdmin.
+> Se o banco não for local, ele pede para digitar o nome do banco antes (`--sim` pula a confirmação).
+
+`seed` não apaga nada: roda só o `create_inserts.sql` numa transação e, se o banco já tiver dados,
+não insere nada. Os dois comandos aceitam `--env <arquivo>` para usar outro banco, por exemplo
+`node scripts/banco.mjs seed --env .env.nuvem` (arquivos `.env.*` ficam fora do git).
+
+### Senhas e CPFs do seed
+
+No `create_inserts.sql` as senhas e os CPFs ficam **em texto**, dentro de marcadores que o
+`banco.mjs` resolve na hora de rodar:
+
+```sql
+:senha('Admin@123')        -- vira o hash bcrypt
+:cpf_cripto(12345678909)   -- vira o CPF cifrado com a CPF_KEY
+:cpf_hash(12345678909)     -- vira o HMAC do CPF com a CPF_KEY
+```
+
+Para mudar uma senha ou um CPF de demonstração, edite o texto, rode `montar` e depois `executar` (ou `seed`).
+Os hashes saem sempre certos para a `CPF_KEY` do arquivo de ambiente usado. Por causa dos marcadores,
+o `init.sql` não roda direto no pgAdmin/psql.
 
 ## Rodando
 
@@ -146,7 +165,7 @@ src/
   middlewares/      Auth, Validar, ErrorHandler
   utils/            cpf, criptografia, http
 infra/              scripts SQL
-scripts/            banco.mjs, gerarHashes.mjs
+scripts/            banco.mjs (montar / executar / seed)
 tests/              unit e integracao
 docs/               diagramas e documentos do TCC
 ```
