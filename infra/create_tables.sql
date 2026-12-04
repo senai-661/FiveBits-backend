@@ -31,23 +31,33 @@ $$;
 -- ==========================================
 
 -- Tabela Paciente (Sem email/senha, focado apenas em dados pessoais)
+-- As regras "não pode ser futura / no máximo 120 anos" da data de nascimento
+-- dependem do dia de hoje, por isso ficam na procedure sp_validar_data_nascimento.
 CREATE TABLE Paciente (
     id_paciente INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nome VARCHAR(50) NOT NULL,
+    nome VARCHAR(100) NOT NULL,
     cpf CHAR(11) UNIQUE NOT NULL,
-    telefone VARCHAR(20),
+    telefone VARCHAR(11),
     data_nascimento DATE NOT NULL,
-    situacao BOOLEAN NOT NULL DEFAULT TRUE
+    situacao BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT ck_paciente_nome CHECK (length(trim(nome)) >= 3),
+    CONSTRAINT ck_paciente_cpf CHECK (cpf ~ '^\d{11}$'),
+    CONSTRAINT ck_paciente_telefone CHECK (telefone IS NULL OR telefone ~ '^\d{10,11}$')
 );
 
 -- Tabela Medico (Sem email/senha, focado apenas em dados profissionais)
+-- CRM no formato número/UF, ex.: 123456/SP
 CREATE TABLE Medico(
     id_medico INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nome VARCHAR(50) NOT NULL,
-    crm VARCHAR(13) UNIQUE NOT NULL,
+    nome VARCHAR(100) NOT NULL,
+    crm VARCHAR(9) UNIQUE NOT NULL,
     especialidade VARCHAR(100) NOT NULL,
     valor_consulta DECIMAL(6,2) NOT NULL,
-    situacao BOOLEAN NOT NULL DEFAULT TRUE
+    situacao BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT ck_medico_nome CHECK (length(trim(nome)) >= 3),
+    CONSTRAINT ck_medico_crm CHECK (crm ~ '^\d{4,6}/[A-Z]{2}$'),
+    CONSTRAINT ck_medico_especialidade CHECK (length(trim(especialidade)) >= 3),
+    CONSTRAINT ck_medico_valor CHECK (valor_consulta > 0)
 );
 
 -- Tabela Usuario (Centraliza a autenticação e autorização)
@@ -81,7 +91,8 @@ CREATE TABLE Consulta (
     data_hora TIMESTAMPTZ NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'Pendente' CHECK (status IN ('Pendente', 'Confirmado', 'Cancelado', 'Concluido')),
     modalidade VARCHAR(30) NOT NULL DEFAULT 'Pessoalmente' CHECK (modalidade IN ('Pessoalmente', 'Telemedicina')),
-    triagem_sintomas VARCHAR(100) NOT NULL,
+    triagem_sintomas VARCHAR(500) NOT NULL,
+    CONSTRAINT ck_consulta_triagem CHECK (length(trim(triagem_sintomas)) >= 3),
     situacao BOOLEAN NOT NULL DEFAULT TRUE,
     FOREIGN KEY (id_paciente) REFERENCES Paciente (id_paciente),
     FOREIGN KEY (id_medico) REFERENCES Medico (id_medico)

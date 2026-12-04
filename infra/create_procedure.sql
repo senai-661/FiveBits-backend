@@ -4,16 +4,40 @@
 -- por isso devem ser claras e em português.
 -- ==========================================
 
--- 1. Procedure para Cadastrar Pacientes
-CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
-    p_nome            VARCHAR(50),
-    p_cpf             CHAR(11),
-    p_telefone        VARCHAR(20),
+-- 0. Valida a data de nascimento: não pode ser futura nem ter mais de 120 anos.
+-- (Não dá para ser CHECK na tabela porque depende do dia de hoje.)
+CREATE OR REPLACE PROCEDURE sp_validar_data_nascimento(
     p_data_nascimento DATE
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
+    IF p_data_nascimento IS NULL THEN
+        RAISE EXCEPTION 'A data de nascimento é obrigatória.';
+    END IF;
+
+    IF p_data_nascimento > (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN
+        RAISE EXCEPTION 'A data de nascimento não pode estar no futuro.';
+    END IF;
+
+    IF p_data_nascimento < (now() AT TIME ZONE 'America/Sao_Paulo')::date - INTERVAL '120 years' THEN
+        RAISE EXCEPTION 'Informe uma data de nascimento válida (no máximo 120 anos).';
+    END IF;
+END;
+$$;
+
+-- 1. Procedure para Cadastrar Pacientes
+CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
+    p_nome            VARCHAR(100),
+    p_cpf             CHAR(11),
+    p_telefone        VARCHAR(11),
+    p_data_nascimento DATE
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
     IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf) THEN
         RAISE EXCEPTION 'CPF já cadastrado.';
     END IF;
@@ -31,9 +55,9 @@ $$;
 -- Tudo acontece na mesma transação: ou cria os dois, ou não cria nenhum.
 -- p_senha_hash já chega com o hash bcrypt gerado pelo back-end.
 CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente_usuario(
-    p_nome            VARCHAR(50),
+    p_nome            VARCHAR(100),
     p_cpf             CHAR(11),
-    p_telefone        VARCHAR(20),
+    p_telefone        VARCHAR(11),
     p_data_nascimento DATE,
     p_email           VARCHAR(255),
     p_senha_hash      VARCHAR(255)
@@ -43,6 +67,8 @@ AS $$
 DECLARE
     v_id_paciente INTEGER;
 BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
     IF EXISTS (SELECT 1 FROM Usuario WHERE email = lower(p_email)) THEN
         RAISE EXCEPTION 'E-mail já cadastrado.';
     END IF;
@@ -85,14 +111,16 @@ $$;
 -- 4. Procedure para Atualizar Pacientes
 CREATE OR REPLACE PROCEDURE sp_atualizar_paciente(
     p_id_paciente     INTEGER,
-    p_nome            VARCHAR(50),
-    p_cpf             VARCHAR(11),
-    p_telefone        VARCHAR(20),
+    p_nome            VARCHAR(100),
+    p_cpf             CHAR(11),
+    p_telefone        VARCHAR(11),
     p_data_nascimento DATE
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
     IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf AND id_paciente <> p_id_paciente) THEN
         RAISE EXCEPTION 'CPF já cadastrado para outro paciente.';
     END IF;
@@ -109,8 +137,8 @@ $$;
 
 -- 5. Procedure para Cadastrar Medico
 CREATE OR REPLACE PROCEDURE sp_cadastrar_medico(
-    p_nome           VARCHAR(50),
-    p_crm            VARCHAR(13),
+    p_nome           VARCHAR(100),
+    p_crm            VARCHAR(9),
     p_especialidade  VARCHAR(100),
     p_valor_consulta DECIMAL(6,2)
 )
@@ -147,8 +175,8 @@ $$;
 -- 7. Procedure para Atualizar Medico
 CREATE OR REPLACE PROCEDURE sp_atualizar_medico(
     p_id_medico      INTEGER,
-    p_nome           VARCHAR(50),
-    p_crm            VARCHAR(13),
+    p_nome           VARCHAR(100),
+    p_crm            VARCHAR(9),
     p_especialidade  VARCHAR(100),
     p_valor_consulta DECIMAL(6,2)
 )
@@ -240,7 +268,7 @@ CREATE OR REPLACE PROCEDURE sp_agendar_consulta(
     p_id_medico        INTEGER,
     p_data_hora        TIMESTAMPTZ,
     p_modalidade       VARCHAR(30),
-    p_triagem_sintomas VARCHAR(100),
+    p_triagem_sintomas VARCHAR(500),
     p_status           VARCHAR(20) DEFAULT 'Pendente'   -- parâmetro com DEFAULT fica por último
 )
 LANGUAGE plpgsql
@@ -285,7 +313,7 @@ CREATE OR REPLACE PROCEDURE sp_atualizar_consulta(
     p_status           VARCHAR(20)  DEFAULT NULL,
     p_data_hora        TIMESTAMPTZ  DEFAULT NULL,
     p_modalidade       VARCHAR(30)  DEFAULT NULL,
-    p_triagem_sintomas VARCHAR(100) DEFAULT NULL
+    p_triagem_sintomas VARCHAR(500) DEFAULT NULL
 )
 LANGUAGE plpgsql
 AS $$

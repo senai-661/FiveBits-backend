@@ -7,6 +7,11 @@ import ConsultaController from "./controller/ConsultaController.js";
 import { Auth, permitir } from "./middlewares/Auth.js";
 import { AuthController } from "./controller/AuthController.js";
 import { CadastroController } from "./controller/CadastroController.js";
+import { validar } from "./middlewares/Validar.js";
+import { pacienteSchema } from "./validation/paciente.js";
+import { medicoSchema } from "./validation/medico.js";
+import { cadastroSchema } from "./validation/cadastro.js";
+import { novaConsultaSchema, atualizarConsultaSchema } from "./validation/consulta.js";
 
 const router = Router();
 
@@ -32,7 +37,7 @@ router.get("/api", (req: Request, res: Response) => {
 
 // Login e cadastro de conta de paciente (públicos)
 router.post('/api/login', AuthController.login);
-router.post('/api/cadastro', CadastroController.cadastrar);
+router.post('/api/cadastro', validar(cadastroSchema), CadastroController.cadastrar);
 
 /**
  * Endpoints (rotas) para Paciente
@@ -41,29 +46,29 @@ router.post('/api/cadastro', CadastroController.cadastrar);
 // Lista todos os pacientes (Ordem Alfabética) — só ADMIN
 router.get("/api/pacientes", logado, admin, PacienteController.todos);
 // Cadastra um paciente — só ADMIN
-router.post("/api/pacientes", logado, admin, PacienteController.novo);
+router.post("/api/pacientes", logado, admin, validar(pacienteSchema), PacienteController.novo);
 // Retorna o paciente pelo ID — ADMIN, o próprio paciente ou um médico que o atende
 router.get("/api/pacientes/:idPaciente", logado, PacienteController.paciente);
 // Remove (logicamente) o paciente — só ADMIN
 router.delete("/api/pacientes/:idPaciente", logado, admin, PacienteController.remover);
 // Atualiza o paciente — só ADMIN
-router.put("/api/pacientes/:idPaciente", logado, admin, PacienteController.atualizar);
+router.put("/api/pacientes/:idPaciente", logado, admin, validar(pacienteSchema), PacienteController.atualizar);
 
 // Lista os médicos — qualquer usuário logado (o paciente precisa escolher o médico)
 router.get("/api/medicos", logado, MedicoController.todos);
 router.get("/api/medicos/:idMedico", logado, MedicoController.medico);
 // Cadastro, remoção e atualização de médicos — só ADMIN
-router.post("/api/medicos", logado, admin, MedicoController.novo);
+router.post("/api/medicos", logado, admin, validar(medicoSchema), MedicoController.novo);
 router.delete("/api/medicos/:idMedico", logado, admin, MedicoController.remover);
-router.put("/api/medicos/:idMedico", logado, admin, MedicoController.atualizar);
+router.put("/api/medicos/:idMedico", logado, admin, validar(medicoSchema), MedicoController.atualizar);
 
 // Consultas — o controller filtra pelo perfil (cada um só vê as suas)
 router.get("/api/consultas", logado, ConsultaController.todos);
 router.get("/api/consultas/:idConsulta", logado, ConsultaController.consulta);
 // Agendar — ADMIN ou PACIENTE (para si mesmo)
-router.post("/api/consultas", logado, permitir('ADMIN', 'PACIENTE'), ConsultaController.novo);
+router.post("/api/consultas", logado, permitir('ADMIN', 'PACIENTE'), validar(novaConsultaSchema), ConsultaController.novo);
 // Atualizar — ADMIN (dados e status) ou MÉDICO (só status das próprias)
-router.put("/api/consultas/:idConsulta", logado, permitir('ADMIN', 'MEDICO'), ConsultaController.atualizar);
+router.put("/api/consultas/:idConsulta", logado, permitir('ADMIN', 'MEDICO'), validar(atualizarConsultaSchema), ConsultaController.atualizar);
 // Cancelar — ADMIN ou PACIENTE (só as próprias pendentes)
 router.delete("/api/consultas/:idConsulta", logado, permitir('ADMIN', 'PACIENTE'), ConsultaController.remover);
 

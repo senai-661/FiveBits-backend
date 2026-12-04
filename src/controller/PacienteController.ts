@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import Paciente from "../model/Paciente.js";
 import PacienteRepository from "../repositories/PacienteRepository.js";
-import type { PacienteDTO } from "../interface/PacienteDTO.js";
+import type { PacienteEntrada } from "../validation/paciente.js";
 import { AppError } from "../errors/AppError.js";
 import { lerId } from "../utils/http.js";
 import ConsultaRepository from "../repositories/ConsultaRepository.js";
@@ -19,18 +19,10 @@ class PacienteController {
         return res.status(200).json(pacientes);
     }
 
-    /** POST /api/pacientes — (201) paciente cadastrado */
+    /** POST /api/pacientes — (201) paciente cadastrado (dados já validados pelo zod) */
     static async novo(req: Request, res: Response): Promise<Response> {
-        const dados: PacienteDTO = req.body;
-
-        if (!dados?.nome || !dados.cpf || !dados.dataNascimento) {
-            throw new AppError(400, "Nome, CPF e Data de Nascimento são obrigatórios.");
-        }
-
-        await PacienteRepository.cadastrarPaciente({
-            ...dados,
-            cpf: String(dados.cpf).replace(/\D/g, "")
-        });
+        const dados: PacienteEntrada = req.body;
+        await PacienteRepository.cadastrarPaciente(dados);
         return res.status(201).json({ mensagem: "Paciente cadastrado com sucesso." });
     }
 
@@ -76,19 +68,9 @@ class PacienteController {
     /** PUT /api/pacientes/:idPaciente — (200) atualizado | (404) não encontrado */
     static async atualizar(req: Request, res: Response): Promise<Response> {
         const idPaciente = lerId(req.params.idPaciente, "do paciente");
-        const { nome, cpf, telefone, dataNascimento, situacao }: PacienteDTO = req.body ?? {};
+        const { nome, cpf, telefone, dataNascimento, situacao }: PacienteEntrada = req.body;
 
-        if (!nome || !cpf || !dataNascimento) {
-            throw new AppError(400, "Nome, CPF e Data de Nascimento são obrigatórios.");
-        }
-
-        const paciente = new Paciente(
-            nome,
-            String(cpf).replace(/\D/g, ""),
-            String(dataNascimento).split("T")[0] ?? "",
-            telefone,
-            situacao ?? true
-        );
+        const paciente = new Paciente(nome, cpf, dataNascimento, telefone, situacao ?? true);
         paciente.setIdPaciente(idPaciente);
 
         const atualizado = await PacienteRepository.atualizarPaciente(paciente);

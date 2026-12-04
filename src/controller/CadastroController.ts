@@ -1,29 +1,26 @@
 import type { Request, Response } from "express";
 import { pool } from "../model/DatabaseModel.js";
-import { AppError } from "../errors/AppError.js";
 import { gerarHashSenha } from "../services/AuthService.js";
+import type { CadastroEntrada } from "../validation/cadastro.js";
 
 /**
  * Cadastro público: o próprio paciente cria a conta (dados pessoais + login).
+ * Os dados chegam já validados e tratados pelo middleware validar(cadastroSchema).
  */
 export class CadastroController {
     /** POST /api/cadastro — (201) conta criada | (400) dados inválidos | (409) CPF/e-mail já cadastrado */
     static async cadastrar(req: Request, res: Response): Promise<Response> {
-        const { nome, cpf, telefone, dataNascimento, email, senha } = req.body ?? {};
-
-        if (!nome || !cpf || !dataNascimento || !email || !senha) {
-            throw new AppError(400, "Nome, CPF, data de nascimento, e-mail e senha são obrigatórios.");
-        }
+        const { nome, cpf, telefone, dataNascimento, email, senha }: CadastroEntrada = req.body;
 
         // A senha nunca vai pura para o banco: o hash é gerado aqui no back-end
-        const senhaHash = await gerarHashSenha(String(senha));
+        const senhaHash = await gerarHashSenha(senha);
 
         await pool.query(`CALL sp_cadastrar_paciente_usuario($1, $2, $3, $4, $5, $6);`, [
-            String(nome).trim(),
-            String(cpf).replace(/\D/g, ""),
-            telefone ? String(telefone).replace(/\D/g, "") : null,
-            String(dataNascimento).split("T")[0],
-            String(email).trim().toLowerCase(),
+            nome,
+            cpf,
+            telefone ?? null,
+            dataNascimento,
+            email,
             senhaHash
         ]);
 

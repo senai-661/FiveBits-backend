@@ -10,15 +10,15 @@
 
 -- Pacientes
 INSERT INTO Paciente (nome, cpf, telefone, data_nascimento) VALUES
-('Ana Beatriz Silva', '12345678901', '11984521736', '1990-05-15'),
-('Carlos Eduardo Souza', '23456789012', '21972635481', '1985-10-20'),
-('Mariana Luz Ferreira', '34567890123', '31991827364', '1992-03-12'),
-('Ricardo Alves Pereira', '45678901234', '41988223344', '1978-07-25'),
-('Juliana Costa Moraes', '56789012345', '51981112233', '2000-12-05'),
-('Fernando Gomes Lima', '67890123456', '61995556677', '1988-01-30'),
-('Patrícia Rocha Santos', '78901234567', '71987778899', '1995-09-18'),
-('Lucas Mendes Vieira', '89012345678', '81992223311', '1982-06-14'),
-('Beatriz Antunes Melo', '90123456789', '91983334422', '1991-11-22'),
+('Ana Beatriz Silva', '12345678909', '11984521736', '1990-05-15'),
+('Carlos Eduardo Souza', '23456789092', '21972635481', '1985-10-20'),
+('Mariana Luz Ferreira', '34567890175', '31991827364', '1992-03-12'),
+('Ricardo Alves Pereira', '45678901249', '41988223344', '1978-07-25'),
+('Juliana Costa Moraes', '56789012303', '51981112233', '2000-12-05'),
+('Fernando Gomes Lima', '67890123469', '61995556677', '1988-01-30'),
+('Patrícia Rocha Santos', '78901234505', '71987778899', '1995-09-18'),
+('Lucas Mendes Vieira', '89012345642', '81992223311', '1982-06-14'),
+('Beatriz Antunes Melo', '90123456770', '91983334422', '1991-11-22'),
 ('Gustavo Henrique Paz', '01234567890', '48994445566', '1975-04-10');
 
 -- Médicos

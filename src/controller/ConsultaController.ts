@@ -4,31 +4,7 @@ import Consulta from "../model/Consulta.js";
 import { AppError } from "../errors/AppError.js";
 import { lerId } from "../utils/http.js";
 import type { ConsultaDTO } from "../interface/ConsultaDTO.js";
-
-/**
- * Formato aceito no corpo de POST e PUT.
- * idPaciente/idMedico podem vir "achatados" ou dentro de paciente/medico
- * (formato antigo do front), para não quebrar quem já usa a API.
- */
-interface CorpoConsulta {
-    idPaciente?: number;
-    idMedico?: number;
-    paciente?: { idPaciente?: number };
-    medico?: { idMedico?: number };
-    dataHora?: string;
-    status?: string;
-    modalidade?: string;
-    triagemSintomas?: string;
-}
-
-function lerDataHora(valor: string | undefined): Date | undefined {
-    if (!valor) return undefined;
-    const data = new Date(valor);
-    if (Number.isNaN(data.getTime())) {
-        throw new AppError(400, "Data/hora inválida.");
-    }
-    return data;
-}
+import type { AtualizarConsultaEntrada, NovaConsultaEntrada } from "../validation/consulta.js";
 
 /**
  * Busca a consulta e confere se o usuário logado pode acessá-la:
@@ -79,25 +55,21 @@ class ConsultaController {
      * PACIENTE só agenda para si mesmo, e a consulta sempre nasce Pendente.
      */
     static async novo(req: Request, res: Response): Promise<Response> {
-        const corpo: CorpoConsulta = req.body ?? {};
+        // Dados já validados pelo zod (validar(novaConsultaSchema))
+        const corpo: NovaConsultaEntrada = req.body;
         const ehPaciente = req.usuario!.role === 'PACIENTE';
 
-        const idPaciente = ehPaciente
-            ? Number(req.usuario!.idPaciente)
-            : Number(corpo.idPaciente ?? corpo.paciente?.idPaciente);
-        const idMedico = Number(corpo.idMedico ?? corpo.medico?.idMedico);
-        const dataHora = lerDataHora(corpo.dataHora);
-
-        if (!idPaciente || !idMedico || !dataHora || !corpo.triagemSintomas) {
-            throw new AppError(400, "Paciente, médico, data/hora e triagem são obrigatórios para agendar a consulta.");
+        const idPaciente = ehPaciente ? req.usuario!.idPaciente : corpo.idPaciente;
+        if (!idPaciente) {
+            throw new AppError(400, "Selecione o paciente.");
         }
 
         const consulta = new Consulta(
-            dataHora,
-            corpo.modalidade ?? 'Pessoalmente',
+            corpo.dataHora,
+            corpo.modalidade,
             corpo.triagemSintomas,
             idPaciente,
-            idMedico,
+            corpo.idMedico,
             ehPaciente ? 'Pendente' : (corpo.status ?? 'Pendente')
         );
 
@@ -141,19 +113,20 @@ class ConsultaController {
     static async atualizar(req: Request, res: Response): Promise<Response> {
         const idConsulta = lerId(req.params.idConsulta, "da consulta");
         await buscarConsultaPermitida(req, idConsulta);
-        const corpo: CorpoConsulta = req.body ?? {};
+        const corpo: AtualizarConsultaEntrada = req.body;
 
         const somenteStatus = req.usuario!.role === 'MEDICO';
         if (somenteStatus && !corpo.status) {
             throw new AppError(400, "Informe o novo status da consulta.");
         }
 
+        // Campo vazio/ausente = "não alterar" (o repository manda NULL e a procedure mantém o valor atual)
         const consulta = new Consulta(
-            somenteStatus ? undefined : lerDataHora(corpo.dataHora),
+            somenteStatus ? undefined : corpo.dataHora,
             somenteStatus ? "" : (corpo.modalidade ?? ""),
             somenteStatus ? "" : (corpo.triagemSintomas ?? ""),
             undefined,
-            somenteStatus ? undefined : (Number(corpo.idMedico ?? corpo.medico?.idMedico) || undefined),
+            somenteStatus ? undefined : corpo.idMedico,
             corpo.status
         );
         consulta.setIdConsulta(idConsulta);

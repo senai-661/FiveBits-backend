@@ -13,7 +13,7 @@ Content-Type: application/json
 
 {
   "nome": "João Silva",
-  "cpf": "98715432100",
+  "cpf": "98715432122",
   "telefone": "(11) 98765-4321",
   "email": "joao.silva@example.com",
   "senha": "SenhaForte123",
@@ -32,7 +32,7 @@ Content-Type: application/json
 
 {
   "nome": "João Silva Alterado",
-  "cpf": "98765532100",
+  "cpf": "98765532163",
   "telefone": "(11) 98765-4321",
   "email": "joao.silva@example.com",
   "senha": "SenhaForte123",

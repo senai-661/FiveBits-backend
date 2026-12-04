@@ -7,5 +7,5 @@ export interface MedicoDTO {
     crm: string;
     especialidade: string;
     valorConsulta: number;
-    situacao?: boolean;
+    situacao?: boolean | undefined;
 }

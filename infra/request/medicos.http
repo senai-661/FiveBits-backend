@@ -14,7 +14,7 @@ Content-Type: application/json
 {
   "nome": "Dra. Maria Oliveira",
   "especialidade": "Cardiologia",
-  "crm": "12345-SP",
+  "crm": "12345/SP",
   "valorConsulta": 450.00,
   "emailMedico": "maria.oliveira@example.com",
   "senhaMedico": "SenhaForte123"
@@ -33,7 +33,7 @@ Content-Type: application/json
 {
   "nome": "Dra. Maria Oliveira Alterada",
   "especialidade": "Cardiologia",
-  "crm": "12345-SP",
+  "crm": "12345/SP",
   "valorConsulta": 500.00,
   "emailMedico": "maria.oliveira@example.com",
   "senhaMedico": "SenhaForte123"

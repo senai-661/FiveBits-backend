@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import Medico from "../model/Medico.js";
-import type { MedicoDTO } from "../interface/MedicoDTO.js";
+import type { MedicoEntrada } from "../validation/medico.js";
 import MedicoRepository from "../repositories/MedicoRepository.js";
 import { AppError } from "../errors/AppError.js";
 import { lerId } from "../utils/http.js";
@@ -17,14 +17,9 @@ class MedicoController {
         return res.status(200).json(medicos);
     }
 
-    /** POST /api/medicos — (201) médico cadastrado */
+    /** POST /api/medicos — (201) médico cadastrado (dados já validados pelo zod) */
     static async novo(req: Request, res: Response): Promise<Response> {
-        const dadosMedico: MedicoDTO = req.body;
-
-        if (!dadosMedico?.nome || !dadosMedico.crm || !dadosMedico.especialidade || dadosMedico.valorConsulta === undefined) {
-            throw new AppError(400, "Dados incompletos. Os campos nome, crm, especialidade e valorConsulta são obrigatórios.");
-        }
-
+        const dadosMedico: MedicoEntrada = req.body;
         await MedicoRepository.cadastrarMedico(dadosMedico);
         return res.status(201).json({ mensagem: "Médico cadastrado com sucesso." });
     }
@@ -56,11 +51,7 @@ class MedicoController {
     /** PUT /api/medicos/:idMedico — (200) atualizado | (404) não encontrado */
     static async atualizar(req: Request, res: Response): Promise<Response> {
         const idMedico = lerId(req.params.idMedico, "do médico");
-        const { nome, crm, especialidade, valorConsulta, situacao }: MedicoDTO = req.body ?? {};
-
-        if (!nome || !crm || !especialidade || valorConsulta === undefined) {
-            throw new AppError(400, "Todos os campos (nome, crm, especialidade, valorConsulta) são obrigatórios.");
-        }
+        const { nome, crm, especialidade, valorConsulta, situacao }: MedicoEntrada = req.body;
 
         const medico = new Medico(nome, crm, especialidade, valorConsulta, situacao ?? true);
         medico.setIdMedico(idMedico);

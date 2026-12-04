@@ -37,23 +37,33 @@ $$;
 -- ==========================================
 
 -- Tabela Paciente (Sem email/senha, focado apenas em dados pessoais)
+-- As regras "não pode ser futura / no máximo 120 anos" da data de nascimento
+-- dependem do dia de hoje, por isso ficam na procedure sp_validar_data_nascimento.
 CREATE TABLE Paciente (
     id_paciente INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nome VARCHAR(50) NOT NULL,
+    nome VARCHAR(100) NOT NULL,
     cpf CHAR(11) UNIQUE NOT NULL,
-    telefone VARCHAR(20),
+    telefone VARCHAR(11),
     data_nascimento DATE NOT NULL,
-    situacao BOOLEAN NOT NULL DEFAULT TRUE
+    situacao BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT ck_paciente_nome CHECK (length(trim(nome)) >= 3),
+    CONSTRAINT ck_paciente_cpf CHECK (cpf ~ '^\d{11}$'),
+    CONSTRAINT ck_paciente_telefone CHECK (telefone IS NULL OR telefone ~ '^\d{10,11}$')
 );
 
 -- Tabela Medico (Sem email/senha, focado apenas em dados profissionais)
+-- CRM no formato número/UF, ex.: 123456/SP
 CREATE TABLE Medico(
     id_medico INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nome VARCHAR(50) NOT NULL,
-    crm VARCHAR(13) UNIQUE NOT NULL,
+    nome VARCHAR(100) NOT NULL,
+    crm VARCHAR(9) UNIQUE NOT NULL,
     especialidade VARCHAR(100) NOT NULL,
     valor_consulta DECIMAL(6,2) NOT NULL,
-    situacao BOOLEAN NOT NULL DEFAULT TRUE
+    situacao BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT ck_medico_nome CHECK (length(trim(nome)) >= 3),
+    CONSTRAINT ck_medico_crm CHECK (crm ~ '^\d{4,6}/[A-Z]{2}$'),
+    CONSTRAINT ck_medico_especialidade CHECK (length(trim(especialidade)) >= 3),
+    CONSTRAINT ck_medico_valor CHECK (valor_consulta > 0)
 );
 
 -- Tabela Usuario (Centraliza a autenticação e autorização)
@@ -87,7 +97,8 @@ CREATE TABLE Consulta (
     data_hora TIMESTAMPTZ NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'Pendente' CHECK (status IN ('Pendente', 'Confirmado', 'Cancelado', 'Concluido')),
     modalidade VARCHAR(30) NOT NULL DEFAULT 'Pessoalmente' CHECK (modalidade IN ('Pessoalmente', 'Telemedicina')),
-    triagem_sintomas VARCHAR(100) NOT NULL,
+    triagem_sintomas VARCHAR(500) NOT NULL,
+    CONSTRAINT ck_consulta_triagem CHECK (length(trim(triagem_sintomas)) >= 3),
     situacao BOOLEAN NOT NULL DEFAULT TRUE,
     FOREIGN KEY (id_paciente) REFERENCES Paciente (id_paciente),
     FOREIGN KEY (id_medico) REFERENCES Medico (id_medico)
@@ -199,16 +210,40 @@ LEFT JOIN Paciente p ON u.id_paciente = p.id_paciente;
 -- por isso devem ser claras e em português.
 -- ==========================================
 
--- 1. Procedure para Cadastrar Pacientes
-CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
-    p_nome            VARCHAR(50),
-    p_cpf             CHAR(11),
-    p_telefone        VARCHAR(20),
+-- 0. Valida a data de nascimento: não pode ser futura nem ter mais de 120 anos.
+-- (Não dá para ser CHECK na tabela porque depende do dia de hoje.)
+CREATE OR REPLACE PROCEDURE sp_validar_data_nascimento(
     p_data_nascimento DATE
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
+    IF p_data_nascimento IS NULL THEN
+        RAISE EXCEPTION 'A data de nascimento é obrigatória.';
+    END IF;
+
+    IF p_data_nascimento > (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN
+        RAISE EXCEPTION 'A data de nascimento não pode estar no futuro.';
+    END IF;
+
+    IF p_data_nascimento < (now() AT TIME ZONE 'America/Sao_Paulo')::date - INTERVAL '120 years' THEN
+        RAISE EXCEPTION 'Informe uma data de nascimento válida (no máximo 120 anos).';
+    END IF;
+END;
+$$;
+
+-- 1. Procedure para Cadastrar Pacientes
+CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
+    p_nome            VARCHAR(100),
+    p_cpf             CHAR(11),
+    p_telefone        VARCHAR(11),
+    p_data_nascimento DATE
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
     IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf) THEN
         RAISE EXCEPTION 'CPF já cadastrado.';
     END IF;
@@ -226,9 +261,9 @@ $$;
 -- Tudo acontece na mesma transação: ou cria os dois, ou não cria nenhum.
 -- p_senha_hash já chega com o hash bcrypt gerado pelo back-end.
 CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente_usuario(
-    p_nome            VARCHAR(50),
+    p_nome            VARCHAR(100),
     p_cpf             CHAR(11),
-    p_telefone        VARCHAR(20),
+    p_telefone        VARCHAR(11),
     p_data_nascimento DATE,
     p_email           VARCHAR(255),
     p_senha_hash      VARCHAR(255)
@@ -238,6 +273,8 @@ AS $$
 DECLARE
     v_id_paciente INTEGER;
 BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
     IF EXISTS (SELECT 1 FROM Usuario WHERE email = lower(p_email)) THEN
         RAISE EXCEPTION 'E-mail já cadastrado.';
     END IF;
@@ -280,14 +317,16 @@ $$;
 -- 4. Procedure para Atualizar Pacientes
 CREATE OR REPLACE PROCEDURE sp_atualizar_paciente(
     p_id_paciente     INTEGER,
-    p_nome            VARCHAR(50),
-    p_cpf             VARCHAR(11),
-    p_telefone        VARCHAR(20),
+    p_nome            VARCHAR(100),
+    p_cpf             CHAR(11),
+    p_telefone        VARCHAR(11),
     p_data_nascimento DATE
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
+    CALL sp_validar_data_nascimento(p_data_nascimento);
+
     IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf AND id_paciente <> p_id_paciente) THEN
         RAISE EXCEPTION 'CPF já cadastrado para outro paciente.';
     END IF;
@@ -304,8 +343,8 @@ $$;
 
 -- 5. Procedure para Cadastrar Medico
 CREATE OR REPLACE PROCEDURE sp_cadastrar_medico(
-    p_nome           VARCHAR(50),
-    p_crm            VARCHAR(13),
+    p_nome           VARCHAR(100),
+    p_crm            VARCHAR(9),
     p_especialidade  VARCHAR(100),
     p_valor_consulta DECIMAL(6,2)
 )
@@ -342,8 +381,8 @@ $$;
 -- 7. Procedure para Atualizar Medico
 CREATE OR REPLACE PROCEDURE sp_atualizar_medico(
     p_id_medico      INTEGER,
-    p_nome           VARCHAR(50),
-    p_crm            VARCHAR(13),
+    p_nome           VARCHAR(100),
+    p_crm            VARCHAR(9),
     p_especialidade  VARCHAR(100),
     p_valor_consulta DECIMAL(6,2)
 )
@@ -435,7 +474,7 @@ CREATE OR REPLACE PROCEDURE sp_agendar_consulta(
     p_id_medico        INTEGER,
     p_data_hora        TIMESTAMPTZ,
     p_modalidade       VARCHAR(30),
-    p_triagem_sintomas VARCHAR(100),
+    p_triagem_sintomas VARCHAR(500),
     p_status           VARCHAR(20) DEFAULT 'Pendente'   -- parâmetro com DEFAULT fica por último
 )
 LANGUAGE plpgsql
@@ -480,7 +519,7 @@ CREATE OR REPLACE PROCEDURE sp_atualizar_consulta(
     p_status           VARCHAR(20)  DEFAULT NULL,
     p_data_hora        TIMESTAMPTZ  DEFAULT NULL,
     p_modalidade       VARCHAR(30)  DEFAULT NULL,
-    p_triagem_sintomas VARCHAR(100) DEFAULT NULL
+    p_triagem_sintomas VARCHAR(500) DEFAULT NULL
 )
 LANGUAGE plpgsql
 AS $$
@@ -605,15 +644,15 @@ $$;
 
 -- Pacientes
 INSERT INTO Paciente (nome, cpf, telefone, data_nascimento) VALUES
-('Ana Beatriz Silva', '12345678901', '11984521736', '1990-05-15'),
-('Carlos Eduardo Souza', '23456789012', '21972635481', '1985-10-20'),
-('Mariana Luz Ferreira', '34567890123', '31991827364', '1992-03-12'),
-('Ricardo Alves Pereira', '45678901234', '41988223344', '1978-07-25'),
-('Juliana Costa Moraes', '56789012345', '51981112233', '2000-12-05'),
-('Fernando Gomes Lima', '67890123456', '61995556677', '1988-01-30'),
-('Patrícia Rocha Santos', '78901234567', '71987778899', '1995-09-18'),
-('Lucas Mendes Vieira', '89012345678', '81992223311', '1982-06-14'),
-('Beatriz Antunes Melo', '90123456789', '91983334422', '1991-11-22'),
+('Ana Beatriz Silva', '12345678909', '11984521736', '1990-05-15'),
+('Carlos Eduardo Souza', '23456789092', '21972635481', '1985-10-20'),
+('Mariana Luz Ferreira', '34567890175', '31991827364', '1992-03-12'),
+('Ricardo Alves Pereira', '45678901249', '41988223344', '1978-07-25'),
+('Juliana Costa Moraes', '56789012303', '51981112233', '2000-12-05'),
+('Fernando Gomes Lima', '67890123469', '61995556677', '1988-01-30'),
+('Patrícia Rocha Santos', '78901234505', '71987778899', '1995-09-18'),
+('Lucas Mendes Vieira', '89012345642', '81992223311', '1982-06-14'),
+('Beatriz Antunes Melo', '90123456770', '91983334422', '1991-11-22'),
 ('Gustavo Henrique Paz', '01234567890', '48994445566', '1975-04-10');
 
 -- Médicos
