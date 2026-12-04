@@ -6,6 +6,8 @@
 //   node scripts/banco.mjs seed        -> só insere os dados de demonstração (infra/create_inserts.sql)
 //                                         num banco que já tem as tabelas e ainda está vazio.
 //                                         Não apaga nada; se já houver dados, não faz nada.
+//   node scripts/banco.mjs preparar    -> montar + executar SÓ se o banco ainda não tiver as tabelas
+//                                         (roda sozinho antes do back pelo nodemon.json; nunca apaga)
 //
 // Opções:
 //   --env <arquivo>   usa outro arquivo de ambiente (ex.: --env .env.nuvem). Padrão: .env
@@ -194,6 +196,54 @@ async function executar(opcoes) {
     }
 }
 
+/**
+ * Usado pelo nodemon antes de subir o back: monta o init.sql e, só se o banco ainda
+ * não tiver NENHUMA das tabelas (primeira vez), executa o init.sql completo.
+ * Nunca apaga nada: com tabelas existentes não mexe; com o banco pela metade só avisa.
+ * Falha de conexão só gera aviso (o back sobe e mostra o próprio erro).
+ */
+async function preparar(opcoes) {
+    montar();
+    const { cliente, config, env } = await conectar(opcoes.env);
+    try {
+        await cliente.connect();
+    } catch (erro) {
+        console.warn(`[banco] Não foi possível conectar em ${descreverBanco(config)} (${erro.message || erro.code || erro}). Pulando a preparação.`);
+        return;
+    }
+    try {
+        const tabelas = ["paciente", "medico", "usuario", "consulta"];
+        const { rows } = await cliente.query(
+            "SELECT t AS tabela, to_regclass(t) IS NOT NULL AS existe FROM unnest($1::text[]) AS t",
+            [tabelas],
+        );
+        const existentes = rows.filter((r) => r.existe).map((r) => r.tabela);
+
+        if (existentes.length === tabelas.length) {
+            console.log(`[banco] Banco ${descreverBanco(config)} já pronto.`);
+            return;
+        }
+        if (existentes.length > 0) {
+            console.warn(
+                `[banco] Banco ${descreverBanco(config)} pela metade (existem só: ${existentes.join(", ")}). ` +
+                    "Nada foi feito. Para recriar tudo rode: node scripts/banco.mjs executar",
+            );
+            return;
+        }
+
+        console.log(`[banco] Primeira execução: criando tabelas e dados em ${descreverBanco(config)}...`);
+        const sql = await resolverMarcadores(readFileSync(join(infra, "init.sql"), "utf8"), env.CPF_KEY);
+        try {
+            await cliente.query(sql);
+            console.log("[banco] Banco criado com sucesso.");
+        } catch (erro) {
+            mostrarErroSql("[banco] Erro ao executar o init.sql", erro, sql);
+        }
+    } finally {
+        await cliente.end();
+    }
+}
+
 async function seed(opcoes) {
     const { cliente, config, env } = await conectar(opcoes.env);
     const sql = await resolverMarcadores(readFileSync(join(infra, "create_inserts.sql"), "utf8"), env.CPF_KEY);
@@ -233,8 +283,9 @@ try {
     if (opcoes.comando === "montar") montar();
     else if (opcoes.comando === "executar") await executar(opcoes);
     else if (opcoes.comando === "seed") await seed(opcoes);
+    else if (opcoes.comando === "preparar") await preparar(opcoes);
     else {
-        console.log("Uso: node scripts/banco.mjs montar | executar | seed [--env <arquivo>] [--sim]");
+        console.log("Uso: node scripts/banco.mjs montar | executar | seed | preparar [--env <arquivo>] [--sim]");
         process.exitCode = 1;
     }
 } catch (erro) {
