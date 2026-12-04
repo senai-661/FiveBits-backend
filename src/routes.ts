@@ -6,6 +6,7 @@ import MedicoController from "./controller/MedicoController.js";
 import ConsultaController from "./controller/ConsultaController.js";
 import { Auth, permitir } from "./middlewares/Auth.js";
 import { AuthController } from "./controller/AuthController.js";
+import { CadastroController } from "./controller/CadastroController.js";
 
 const router = Router();
 
@@ -29,8 +30,9 @@ router.get("/api", (req: Request, res: Response) => {
     res.status(200).json({ mensagem: "Olá, seja bem-vindo ao sistema MedFlow!" });
 });
 
-// Login (público)
+// Login e cadastro de conta de paciente (públicos)
 router.post('/api/login', AuthController.login);
+router.post('/api/cadastro', CadastroController.cadastrar);
 
 /**
  * Endpoints (rotas) para Paciente
