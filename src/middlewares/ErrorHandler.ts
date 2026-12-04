@@ -22,7 +22,8 @@ const ERROS_POSTGRES: Record<string, { status: number; mensagem?: string }> = {
  */
 const RESTRICOES: Record<string, string> = {
     ck_paciente_nome: "O nome deve ter pelo menos 3 caracteres.",
-    ck_paciente_cpf: "O CPF deve ter 11 dígitos.",
+    ck_paciente_cpf_cripto: "CPF inválido.",
+    ck_paciente_cpf_hash: "CPF inválido.",
     ck_paciente_telefone: "Informe o telefone com DDD (10 ou 11 dígitos).",
     ck_medico_nome: "O nome deve ter pelo menos 3 caracteres.",
     ck_medico_crm: "CRM inválido. Use o formato número/UF, ex.: 123456/SP.",

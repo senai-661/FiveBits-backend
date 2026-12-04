@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { pool } from "../model/DatabaseModel.js";
 import { gerarHashSenha } from "../services/AuthService.js";
 import type { CadastroEntrada } from "../validation/cadastro.js";
+import { cifrarCpf, hashCpf } from "../utils/criptografia.js";
 
 /**
  * Cadastro público: o próprio paciente cria a conta (dados pessoais + login).
@@ -15,9 +16,10 @@ export class CadastroController {
         // A senha nunca vai pura para o banco: o hash é gerado aqui no back-end
         const senhaHash = await gerarHashSenha(senha);
 
-        await pool.query(`CALL sp_cadastrar_paciente_usuario($1, $2, $3, $4, $5, $6);`, [
+        await pool.query(`CALL sp_cadastrar_paciente_usuario($1, $2, $3, $4, $5, $6, $7);`, [
             nome,
-            cpf,
+            cifrarCpf(cpf),
+            hashCpf(cpf),
             telefone ?? null,
             dataNascimento,
             email,

@@ -15,6 +15,15 @@ function obrigatoria(nome: string): string {
     return valor;
 }
 
+/** Lê uma chave obrigatória em hexadecimal e confere o tamanho (em bytes). */
+function chaveHex(nome: string, bytes: number): string {
+    const valor = obrigatoria(nome).trim();
+    if (!new RegExp(`^[0-9a-fA-F]{${bytes * 2}}$`).test(valor)) {
+        throw new Error(`${nome} deve ter ${bytes * 2} caracteres hexadecimais (${bytes} bytes). Veja o arquivo .env.example.`);
+    }
+    return valor;
+}
+
 /**
  * Configuração central da aplicação.
  * Todo o código deve ler as configurações daqui, e não direto do process.env.
@@ -31,6 +40,9 @@ export const config = {
 
     JWT_SECRET: obrigatoria("JWT_SECRET"),
     JWT_EXPIRA_EM: "1h",
+
+    // Chave da criptografia do CPF: 32 bytes em hexadecimal (64 caracteres)
+    CPF_KEY: chaveHex("CPF_KEY", 32),
 
     DB: {
         user: obrigatoria("DB_USER"),

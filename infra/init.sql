@@ -2,6 +2,8 @@
 -- MedFlow - script completo do banco de dados
 -- ARQUIVO GERADO: não edite aqui. Edite os arquivos infra/create_*.sql
 -- e rode: node scripts/banco.mjs montar
+-- Para executar use: node scripts/banco.mjs executar
+-- (ele troca os marcadores :cpf_cripto/:cpf_hash pelo CPF cifrado com a CPF_KEY do .env)
 -- =====================================================================
 -- >>>>> create_tables.sql
 -- ==========================================
@@ -39,15 +41,23 @@ $$;
 -- Tabela Paciente (Sem email/senha, focado apenas em dados pessoais)
 -- As regras "não pode ser futura / no máximo 120 anos" da data de nascimento
 -- dependem do dia de hoje, por isso ficam na procedure sp_validar_data_nascimento.
+--
+-- O CPF NÃO é guardado em texto (LGPD). O back-end grava:
+--   cpf_cripto: CPF cifrado com AES-256-GCM (só o back-end, com a CPF_KEY, consegue ler);
+--   cpf_hash:   HMAC-SHA256 do CPF, sempre igual para o mesmo CPF -> garante CPF único.
+-- O formato do CPF (11 dígitos e dígitos verificadores) é validado no back-end antes de cifrar.
 CREATE TABLE Paciente (
     id_paciente INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     nome VARCHAR(100) NOT NULL,
-    cpf CHAR(11) UNIQUE NOT NULL,
+    cpf_cripto BYTEA NOT NULL,
+    cpf_hash CHAR(64) UNIQUE NOT NULL,
     telefone VARCHAR(11),
     data_nascimento DATE NOT NULL,
     situacao BOOLEAN NOT NULL DEFAULT TRUE,
     CONSTRAINT ck_paciente_nome CHECK (length(trim(nome)) >= 3),
-    CONSTRAINT ck_paciente_cpf CHECK (cpf ~ '^\d{11}$'),
+    -- IV (12) + tag (16) + 11 bytes do CPF = 39 bytes
+    CONSTRAINT ck_paciente_cpf_cripto CHECK (octet_length(cpf_cripto) = 39),
+    CONSTRAINT ck_paciente_cpf_hash CHECK (cpf_hash ~ '^[0-9a-f]{64}$'),
     CONSTRAINT ck_paciente_telefone CHECK (telefone IS NULL OR telefone ~ '^\d{10,11}$')
 );
 
@@ -128,7 +138,7 @@ CREATE OR REPLACE VIEW vw_pacientes AS
 SELECT
     id_paciente,
     nome,
-    cpf,
+    cpf_cripto,   -- o back-end decifra; o cpf_hash não sai da tabela
     telefone,
     data_nascimento,
     situacao
@@ -159,7 +169,7 @@ SELECT
     c.id_paciente,
     c.id_medico,
     p.nome AS paciente_nome,
-    p.cpf AS paciente_cpf,
+    p.cpf_cripto AS paciente_cpf_cripto,
     p.telefone AS paciente_telefone,
     p.data_nascimento AS paciente_data_nascimento,
     p.situacao AS paciente_situacao,
@@ -235,7 +245,8 @@ $$;
 -- 1. Procedure para Cadastrar Pacientes
 CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
     p_nome            VARCHAR(100),
-    p_cpf             CHAR(11),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
     p_telefone        VARCHAR(11),
     p_data_nascimento DATE
 )
@@ -244,12 +255,12 @@ AS $$
 BEGIN
     CALL sp_validar_data_nascimento(p_data_nascimento);
 
-    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf) THEN
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash) THEN
         RAISE EXCEPTION 'CPF já cadastrado.';
     END IF;
 
-    INSERT INTO Paciente (nome, cpf, telefone, data_nascimento)
-    VALUES (p_nome, p_cpf, p_telefone, p_data_nascimento);
+    INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento)
+    VALUES (p_nome, p_cpf_cripto, p_cpf_hash, p_telefone, p_data_nascimento);
 
 EXCEPTION
     WHEN unique_violation THEN
@@ -262,7 +273,8 @@ $$;
 -- p_senha_hash já chega com o hash bcrypt gerado pelo back-end.
 CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente_usuario(
     p_nome            VARCHAR(100),
-    p_cpf             CHAR(11),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
     p_telefone        VARCHAR(11),
     p_data_nascimento DATE,
     p_email           VARCHAR(255),
@@ -279,12 +291,12 @@ BEGIN
         RAISE EXCEPTION 'E-mail já cadastrado.';
     END IF;
 
-    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf) THEN
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash) THEN
         RAISE EXCEPTION 'CPF já cadastrado.';
     END IF;
 
-    INSERT INTO Paciente (nome, cpf, telefone, data_nascimento)
-    VALUES (p_nome, p_cpf, p_telefone, p_data_nascimento)
+    INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento)
+    VALUES (p_nome, p_cpf_cripto, p_cpf_hash, p_telefone, p_data_nascimento)
     RETURNING id_paciente INTO v_id_paciente;
 
     INSERT INTO Usuario (email, senha, role, id_paciente)
@@ -318,7 +330,8 @@ $$;
 CREATE OR REPLACE PROCEDURE sp_atualizar_paciente(
     p_id_paciente     INTEGER,
     p_nome            VARCHAR(100),
-    p_cpf             CHAR(11),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
     p_telefone        VARCHAR(11),
     p_data_nascimento DATE
 )
@@ -327,14 +340,15 @@ AS $$
 BEGIN
     CALL sp_validar_data_nascimento(p_data_nascimento);
 
-    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf AND id_paciente <> p_id_paciente) THEN
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash AND id_paciente <> p_id_paciente) THEN
         RAISE EXCEPTION 'CPF já cadastrado para outro paciente.';
     END IF;
 
     UPDATE Paciente
     SET
         nome = p_nome,
-        cpf = p_cpf,
+        cpf_cripto = p_cpf_cripto,
+        cpf_hash = p_cpf_hash,
         telefone = p_telefone,
         data_nascimento = p_data_nascimento
     WHERE id_paciente = p_id_paciente;
@@ -832,17 +846,21 @@ $$;
 -- ==========================================
 
 -- Pacientes
-INSERT INTO Paciente (nome, cpf, telefone, data_nascimento) VALUES
-('Ana Beatriz Silva', '12345678909', '11984521736', '1990-05-15'),
-('Carlos Eduardo Souza', '23456789092', '21972635481', '1985-10-20'),
-('Mariana Luz Ferreira', '34567890175', '31991827364', '1992-03-12'),
-('Ricardo Alves Pereira', '45678901249', '41988223344', '1978-07-25'),
-('Juliana Costa Moraes', '56789012303', '51981112233', '2000-12-05'),
-('Fernando Gomes Lima', '67890123469', '61995556677', '1988-01-30'),
-('Patrícia Rocha Santos', '78901234505', '71987778899', '1995-09-18'),
-('Lucas Mendes Vieira', '89012345642', '81992223311', '1982-06-14'),
-('Beatriz Antunes Melo', '90123456770', '91983334422', '1991-11-22'),
-('Gustavo Henrique Paz', '01234567890', '48994445566', '1975-04-10');
+-- O CPF é gravado cifrado (cpf_cripto) e com hash (cpf_hash), nunca em texto.
+-- :cpf_cripto(...) e :cpf_hash(...) NÃO são SQL: o "node scripts/banco.mjs executar"
+-- troca esses marcadores pelos bytes gerados com a CPF_KEY do .env (a mesma do back-end).
+-- Por isso o init.sql deve ser executado pelo banco.mjs, e não direto no pgAdmin/psql.
+INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento) VALUES
+('Ana Beatriz Silva', :cpf_cripto(12345678909), :cpf_hash(12345678909), '11984521736', '1990-05-15'),
+('Carlos Eduardo Souza', :cpf_cripto(23456789092), :cpf_hash(23456789092), '21972635481', '1985-10-20'),
+('Mariana Luz Ferreira', :cpf_cripto(34567890175), :cpf_hash(34567890175), '31991827364', '1992-03-12'),
+('Ricardo Alves Pereira', :cpf_cripto(45678901249), :cpf_hash(45678901249), '41988223344', '1978-07-25'),
+('Juliana Costa Moraes', :cpf_cripto(56789012303), :cpf_hash(56789012303), '51981112233', '2000-12-05'),
+('Fernando Gomes Lima', :cpf_cripto(67890123469), :cpf_hash(67890123469), '61995556677', '1988-01-30'),
+('Patrícia Rocha Santos', :cpf_cripto(78901234505), :cpf_hash(78901234505), '71987778899', '1995-09-18'),
+('Lucas Mendes Vieira', :cpf_cripto(89012345642), :cpf_hash(89012345642), '81992223311', '1982-06-14'),
+('Beatriz Antunes Melo', :cpf_cripto(90123456770), :cpf_hash(90123456770), '91983334422', '1991-11-22'),
+('Gustavo Henrique Paz', :cpf_cripto(01234567890), :cpf_hash(01234567890), '48994445566', '1975-04-10');
 
 -- Médicos
 INSERT INTO Medico (nome, crm, especialidade, valor_consulta) VALUES

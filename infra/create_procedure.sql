@@ -29,7 +29,8 @@ $$;
 -- 1. Procedure para Cadastrar Pacientes
 CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente(
     p_nome            VARCHAR(100),
-    p_cpf             CHAR(11),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
     p_telefone        VARCHAR(11),
     p_data_nascimento DATE
 )
@@ -38,12 +39,12 @@ AS $$
 BEGIN
     CALL sp_validar_data_nascimento(p_data_nascimento);
 
-    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf) THEN
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash) THEN
         RAISE EXCEPTION 'CPF já cadastrado.';
     END IF;
 
-    INSERT INTO Paciente (nome, cpf, telefone, data_nascimento)
-    VALUES (p_nome, p_cpf, p_telefone, p_data_nascimento);
+    INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento)
+    VALUES (p_nome, p_cpf_cripto, p_cpf_hash, p_telefone, p_data_nascimento);
 
 EXCEPTION
     WHEN unique_violation THEN
@@ -56,7 +57,8 @@ $$;
 -- p_senha_hash já chega com o hash bcrypt gerado pelo back-end.
 CREATE OR REPLACE PROCEDURE sp_cadastrar_paciente_usuario(
     p_nome            VARCHAR(100),
-    p_cpf             CHAR(11),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
     p_telefone        VARCHAR(11),
     p_data_nascimento DATE,
     p_email           VARCHAR(255),
@@ -73,12 +75,12 @@ BEGIN
         RAISE EXCEPTION 'E-mail já cadastrado.';
     END IF;
 
-    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf) THEN
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash) THEN
         RAISE EXCEPTION 'CPF já cadastrado.';
     END IF;
 
-    INSERT INTO Paciente (nome, cpf, telefone, data_nascimento)
-    VALUES (p_nome, p_cpf, p_telefone, p_data_nascimento)
+    INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento)
+    VALUES (p_nome, p_cpf_cripto, p_cpf_hash, p_telefone, p_data_nascimento)
     RETURNING id_paciente INTO v_id_paciente;
 
     INSERT INTO Usuario (email, senha, role, id_paciente)
@@ -112,7 +114,8 @@ $$;
 CREATE OR REPLACE PROCEDURE sp_atualizar_paciente(
     p_id_paciente     INTEGER,
     p_nome            VARCHAR(100),
-    p_cpf             CHAR(11),
+    p_cpf_cripto      BYTEA,      -- CPF cifrado pelo back-end (AES-256-GCM)
+    p_cpf_hash        CHAR(64),   -- HMAC do CPF, usado para impedir duplicidade
     p_telefone        VARCHAR(11),
     p_data_nascimento DATE
 )
@@ -121,14 +124,15 @@ AS $$
 BEGIN
     CALL sp_validar_data_nascimento(p_data_nascimento);
 
-    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf = p_cpf AND id_paciente <> p_id_paciente) THEN
+    IF EXISTS (SELECT 1 FROM Paciente WHERE cpf_hash = p_cpf_hash AND id_paciente <> p_id_paciente) THEN
         RAISE EXCEPTION 'CPF já cadastrado para outro paciente.';
     END IF;
 
     UPDATE Paciente
     SET
         nome = p_nome,
-        cpf = p_cpf,
+        cpf_cripto = p_cpf_cripto,
+        cpf_hash = p_cpf_hash,
         telefone = p_telefone,
         data_nascimento = p_data_nascimento
     WHERE id_paciente = p_id_paciente;

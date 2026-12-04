@@ -1,6 +1,7 @@
 import Consulta from "../model/Consulta.js";
 import { pool as database } from "../model/DatabaseModel.js";
 import type { ConsultaDTO } from "../interface/ConsultaDTO.js";
+import { lerCpfCifrado } from "../utils/criptografia.js";
 
 /**
  * Converte uma linha da view vw_consultas_detalhes no formato de resposta da API.
@@ -17,7 +18,7 @@ function linhaParaConsultaDTO(linha: any): ConsultaDTO {
         paciente: {
             idPaciente: linha.id_paciente,
             nomePaciente: linha.paciente_nome,
-            cpf: linha.paciente_cpf,
+            cpf: lerCpfCifrado(linha.paciente_cpf_cripto),
             telefone: linha.paciente_telefone || "",
             dataNascimento: linha.paciente_data_nascimento,
             situacao: linha.paciente_situacao

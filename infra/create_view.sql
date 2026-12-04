@@ -7,7 +7,7 @@ CREATE OR REPLACE VIEW vw_pacientes AS
 SELECT
     id_paciente,
     nome,
-    cpf,
+    cpf_cripto,   -- o back-end decifra; o cpf_hash não sai da tabela
     telefone,
     data_nascimento,
     situacao
@@ -38,7 +38,7 @@ SELECT
     c.id_paciente,
     c.id_medico,
     p.nome AS paciente_nome,
-    p.cpf AS paciente_cpf,
+    p.cpf_cripto AS paciente_cpf_cripto,
     p.telefone AS paciente_telefone,
     p.data_nascimento AS paciente_data_nascimento,
     p.situacao AS paciente_situacao,

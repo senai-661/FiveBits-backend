@@ -33,15 +33,23 @@ $$;
 -- Tabela Paciente (Sem email/senha, focado apenas em dados pessoais)
 -- As regras "não pode ser futura / no máximo 120 anos" da data de nascimento
 -- dependem do dia de hoje, por isso ficam na procedure sp_validar_data_nascimento.
+--
+-- O CPF NÃO é guardado em texto (LGPD). O back-end grava:
+--   cpf_cripto: CPF cifrado com AES-256-GCM (só o back-end, com a CPF_KEY, consegue ler);
+--   cpf_hash:   HMAC-SHA256 do CPF, sempre igual para o mesmo CPF -> garante CPF único.
+-- O formato do CPF (11 dígitos e dígitos verificadores) é validado no back-end antes de cifrar.
 CREATE TABLE Paciente (
     id_paciente INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     nome VARCHAR(100) NOT NULL,
-    cpf CHAR(11) UNIQUE NOT NULL,
+    cpf_cripto BYTEA NOT NULL,
+    cpf_hash CHAR(64) UNIQUE NOT NULL,
     telefone VARCHAR(11),
     data_nascimento DATE NOT NULL,
     situacao BOOLEAN NOT NULL DEFAULT TRUE,
     CONSTRAINT ck_paciente_nome CHECK (length(trim(nome)) >= 3),
-    CONSTRAINT ck_paciente_cpf CHECK (cpf ~ '^\d{11}$'),
+    -- IV (12) + tag (16) + 11 bytes do CPF = 39 bytes
+    CONSTRAINT ck_paciente_cpf_cripto CHECK (octet_length(cpf_cripto) = 39),
+    CONSTRAINT ck_paciente_cpf_hash CHECK (cpf_hash ~ '^[0-9a-f]{64}$'),
     CONSTRAINT ck_paciente_telefone CHECK (telefone IS NULL OR telefone ~ '^\d{10,11}$')
 );
 

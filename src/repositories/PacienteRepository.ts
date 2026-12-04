@@ -1,6 +1,7 @@
 import Paciente from "../model/Paciente.js";
 import { type PacienteDTO } from "../interface/PacienteDTO.js";
 import { pool as database } from "../model/DatabaseModel.js";
+import { cifrarCpf, hashCpf, lerCpfCifrado } from "../utils/criptografia.js";
 
 /**
  * Converte uma linha da view vw_pacientes em um objeto Paciente.
@@ -8,7 +9,7 @@ import { pool as database } from "../model/DatabaseModel.js";
 function linhaParaPaciente(linha: any): Paciente {
     const paciente = new Paciente(
         linha.nome,
-        linha.cpf,
+        lerCpfCifrado(linha.cpf_cripto),
         linha.data_nascimento,
         linha.telefone,
         linha.situacao
@@ -25,9 +26,11 @@ function linhaParaPaciente(linha: any): Paciente {
 class PacienteRepository {
     // Insere um paciente no banco de dados
     static async cadastrarPaciente(paciente: PacienteDTO): Promise<void> {
-        await database.query(`CALL sp_cadastrar_paciente($1, $2, $3, $4);`, [
+        // O CPF vai cifrado + hash; nunca em texto para o banco
+        await database.query(`CALL sp_cadastrar_paciente($1, $2, $3, $4, $5);`, [
             paciente.nome,
-            paciente.cpf,
+            cifrarCpf(paciente.cpf),
+            hashCpf(paciente.cpf),
             paciente.telefone ?? null,
             paciente.dataNascimento
         ]);
@@ -65,10 +68,11 @@ class PacienteRepository {
     static async atualizarPaciente(paciente: Paciente): Promise<boolean> {
         if (!(await PacienteRepository.existe(paciente.getIdPaciente()))) return false;
 
-        await database.query(`CALL sp_atualizar_paciente($1, $2, $3, $4, $5);`, [
+        await database.query(`CALL sp_atualizar_paciente($1, $2, $3, $4, $5, $6);`, [
             paciente.getIdPaciente(),
             paciente.getNome(),
-            paciente.getCpf(),
+            cifrarCpf(paciente.getCpf()),
+            hashCpf(paciente.getCpf()),
             paciente.getTelefone() || null,
             paciente.getDataNascimento()
         ]);

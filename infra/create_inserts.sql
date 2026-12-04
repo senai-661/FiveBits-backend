@@ -9,17 +9,21 @@
 -- ==========================================
 
 -- Pacientes
-INSERT INTO Paciente (nome, cpf, telefone, data_nascimento) VALUES
-('Ana Beatriz Silva', '12345678909', '11984521736', '1990-05-15'),
-('Carlos Eduardo Souza', '23456789092', '21972635481', '1985-10-20'),
-('Mariana Luz Ferreira', '34567890175', '31991827364', '1992-03-12'),
-('Ricardo Alves Pereira', '45678901249', '41988223344', '1978-07-25'),
-('Juliana Costa Moraes', '56789012303', '51981112233', '2000-12-05'),
-('Fernando Gomes Lima', '67890123469', '61995556677', '1988-01-30'),
-('Patrícia Rocha Santos', '78901234505', '71987778899', '1995-09-18'),
-('Lucas Mendes Vieira', '89012345642', '81992223311', '1982-06-14'),
-('Beatriz Antunes Melo', '90123456770', '91983334422', '1991-11-22'),
-('Gustavo Henrique Paz', '01234567890', '48994445566', '1975-04-10');
+-- O CPF é gravado cifrado (cpf_cripto) e com hash (cpf_hash), nunca em texto.
+-- :cpf_cripto(...) e :cpf_hash(...) NÃO são SQL: o "node scripts/banco.mjs executar"
+-- troca esses marcadores pelos bytes gerados com a CPF_KEY do .env (a mesma do back-end).
+-- Por isso o init.sql deve ser executado pelo banco.mjs, e não direto no pgAdmin/psql.
+INSERT INTO Paciente (nome, cpf_cripto, cpf_hash, telefone, data_nascimento) VALUES
+('Ana Beatriz Silva', :cpf_cripto(12345678909), :cpf_hash(12345678909), '11984521736', '1990-05-15'),
+('Carlos Eduardo Souza', :cpf_cripto(23456789092), :cpf_hash(23456789092), '21972635481', '1985-10-20'),
+('Mariana Luz Ferreira', :cpf_cripto(34567890175), :cpf_hash(34567890175), '31991827364', '1992-03-12'),
+('Ricardo Alves Pereira', :cpf_cripto(45678901249), :cpf_hash(45678901249), '41988223344', '1978-07-25'),
+('Juliana Costa Moraes', :cpf_cripto(56789012303), :cpf_hash(56789012303), '51981112233', '2000-12-05'),
+('Fernando Gomes Lima', :cpf_cripto(67890123469), :cpf_hash(67890123469), '61995556677', '1988-01-30'),
+('Patrícia Rocha Santos', :cpf_cripto(78901234505), :cpf_hash(78901234505), '71987778899', '1995-09-18'),
+('Lucas Mendes Vieira', :cpf_cripto(89012345642), :cpf_hash(89012345642), '81992223311', '1982-06-14'),
+('Beatriz Antunes Melo', :cpf_cripto(90123456770), :cpf_hash(90123456770), '91983334422', '1991-11-22'),
+('Gustavo Henrique Paz', :cpf_cripto(01234567890), :cpf_hash(01234567890), '48994445566', '1975-04-10');
 
 -- Médicos
 INSERT INTO Medico (nome, crm, especialidade, valor_consulta) VALUES

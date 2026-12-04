@@ -7,6 +7,7 @@
 // Os arquivos create_*.sql são as "peças"; o init.sql é sempre gerado a partir deles,
 // assim os dois nunca ficam diferentes.
 import { readFileSync, writeFileSync } from "node:fs";
+import { createCipheriv, createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -22,6 +23,8 @@ function montar() {
         "-- MedFlow - script completo do banco de dados",
         "-- ARQUIVO GERADO: não edite aqui. Edite os arquivos infra/create_*.sql",
         "-- e rode: node scripts/banco.mjs montar",
+        "-- Para executar use: node scripts/banco.mjs executar",
+        "-- (ele troca os marcadores :cpf_cripto/:cpf_hash pelo CPF cifrado com a CPF_KEY do .env)",
         "-- =====================================================================",
         "",
     ].join("\n");
@@ -33,6 +36,35 @@ function montar() {
 
     writeFileSync(join(infra, "init.sql"), cabecalho + corpo);
     console.log("infra/init.sql gerado a partir de:", PECAS.join(", "));
+}
+
+/**
+ * O seed não guarda CPF em texto: usa os marcadores :cpf_cripto(12345678909) e
+ * :cpf_hash(12345678909), trocados aqui pelos valores gerados com a CPF_KEY do .env.
+ * Mesmo algoritmo de src/utils/criptografia.ts (se mudar lá, mude aqui também):
+ *   chaves derivadas por HMAC-SHA256 da CPF_KEY;
+ *   cpf_cripto = [IV 12][tag 16][AES-256-GCM(cpf)];  cpf_hash = HMAC-SHA256(cpf) em hex.
+ */
+function trocarMarcadoresCpf(sql, cpfKey) {
+    if (!/:cpf_(cripto|hash)\(/.test(sql)) return sql;
+    if (!/^[0-9a-fA-F]{64}$/.test(cpfKey ?? "")) {
+        throw new Error("CPF_KEY ausente ou inválida no .env (64 caracteres hexadecimais). Veja o .env.example.");
+    }
+
+    const chaveMestra = Buffer.from(cpfKey, "hex");
+    const chaveCifra = createHmac("sha256", chaveMestra).update("medflow:cpf:cifra").digest();
+    const chaveHash = createHmac("sha256", chaveMestra).update("medflow:cpf:hash").digest();
+
+    const cifrar = (cpf) => {
+        const iv = randomBytes(12);
+        const cifra = createCipheriv("aes-256-gcm", chaveCifra, iv);
+        const cifrado = Buffer.concat([cifra.update(cpf, "utf8"), cifra.final()]);
+        return Buffer.concat([iv, cifra.getAuthTag(), cifrado]).toString("hex");
+    };
+
+    return sql
+        .replace(/:cpf_cripto\((\d{11})\)/g, (_, cpf) => `'\\x${cifrar(cpf)}'::bytea`)
+        .replace(/:cpf_hash\((\d{11})\)/g, (_, cpf) => `'${createHmac("sha256", chaveHash).update(cpf, "utf8").digest("hex")}'`);
 }
 
 async function executar() {
@@ -48,7 +80,7 @@ async function executar() {
         port: Number(process.env.DB_PORT ?? 5432),
     });
 
-    const sql = readFileSync(join(infra, "init.sql"), "utf8");
+    const sql = trocarMarcadoresCpf(readFileSync(join(infra, "init.sql"), "utf8"), process.env.CPF_KEY);
     await cliente.connect();
     try {
         await cliente.query(sql);
