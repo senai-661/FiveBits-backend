@@ -4,6 +4,7 @@ import PacienteRepository from "../repositories/PacienteRepository.js";
 import type { PacienteDTO } from "../interface/PacienteDTO.js";
 import { AppError } from "../errors/AppError.js";
 import { lerId } from "../utils/http.js";
+import ConsultaRepository from "../repositories/ConsultaRepository.js";
 
 /**
  * Classe responsável por receber a requisição do paciente,
@@ -33,9 +34,24 @@ class PacienteController {
         return res.status(201).json({ mensagem: "Paciente cadastrado com sucesso." });
     }
 
-    /** GET /api/pacientes/:idPaciente — (200) paciente | (404) não encontrado */
+    /**
+     * GET /api/pacientes/:idPaciente — (200) paciente | (403) sem permissão | (404) não encontrado.
+     * ADMIN vê qualquer paciente; PACIENTE só a si mesmo;
+     * MÉDICO só pacientes que têm (ou tiveram) consulta com ele.
+     */
     static async paciente(req: Request, res: Response): Promise<Response> {
         const idPaciente = lerId(req.params.idPaciente, "do paciente");
+        const usuario = req.usuario!;
+
+        const podeVer =
+            usuario.role === 'ADMIN' ||
+            (usuario.role === 'PACIENTE' && usuario.idPaciente === idPaciente) ||
+            (usuario.role === 'MEDICO' && usuario.idMedico !== null &&
+                await ConsultaRepository.medicoAtendePaciente(usuario.idMedico, idPaciente));
+
+        if (!podeVer) {
+            throw new AppError(403, "Você não tem permissão para ver os dados deste paciente.");
+        }
 
         const paciente = await PacienteRepository.listarPaciente(idPaciente);
         if (!paciente) {

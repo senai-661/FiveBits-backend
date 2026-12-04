@@ -15,6 +15,8 @@ export interface UsuarioLogadoDTO {
     email: string;
     role: UsuarioRole;
     situacao: boolean;
+    id_medico: number | null;
+    id_paciente: number | null;
 }
 
 export interface AuthResponseDTO {
@@ -22,4 +24,17 @@ export interface AuthResponseDTO {
     token: string | null;
     usuario?: UsuarioLogadoDTO;
     message?: string;
+}
+
+/**
+ * Dados do usuário que ficam dentro do token JWT e,
+ * depois do middleware Auth.verifyToken, em req.usuario.
+ */
+export interface UsuarioToken {
+    id: number;
+    nome: string;
+    email: string;
+    role: UsuarioRole;
+    idMedico: number | null;
+    idPaciente: number | null;
 }

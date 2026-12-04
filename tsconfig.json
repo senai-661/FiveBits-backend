@@ -40,5 +40,7 @@
     "noUncheckedSideEffectImports": true,
     "moduleDetection": "force",
     "skipLibCheck": true,
-  }
+  },
+  // Faz o ts-node (npm run dev) carregar src/types/express.d.ts
+  "ts-node": { "files": true }
 }

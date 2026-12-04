@@ -1,9 +1,16 @@
 import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+import { config } from "../config.js";
 import { UsuarioRepository } from "../repositories/UsuarioRepository.js";
-import type { AuthResponseDTO, LoginDTO } from "../interface/UsuarioDTO.js";
+import type { AuthResponseDTO, LoginDTO, UsuarioToken } from "../interface/UsuarioDTO.js";
 
-// Segredo JWT (Idealmente migrar para process.env.JWT_SECRET)
-const SECRET = process.env.JWT_SECRET || "bananinha";
+/** Custo do bcrypt: quanto maior, mais lento para um atacante testar senhas. */
+export const CUSTO_BCRYPT = 10;
+
+/** Gera o hash de uma senha para guardar no banco (nunca guardar a senha pura). */
+export async function gerarHashSenha(senha: string): Promise<string> {
+    return bcrypt.hash(senha, CUSTO_BCRYPT);
+}
 
 export class AuthService {
     private usuarioRepository: UsuarioRepository;
@@ -13,46 +20,51 @@ export class AuthService {
     }
 
     /**
-     * Gera o JWT contendo as claims mínimas necessárias
+     * Gera o JWT contendo os dados mínimos necessários para identificar
+     * o usuário e o seu perfil.
      */
-    public generateToken(id: number, nome: string, email: string, role: string): string {
-        return jwt.sign({ id, nome, email, role }, SECRET, { expiresIn: "1h" });
+    public generateToken(usuario: UsuarioToken): string {
+        return jwt.sign(usuario, config.JWT_SECRET, { expiresIn: config.JWT_EXPIRA_EM });
     }
 
     /**
      * Valida credenciais e gera o token de autenticação
      */
-     async autenticar(credenciais: LoginDTO): Promise<{ status: number; data: AuthResponseDTO }> {
-        if (!credenciais.email || !credenciais.senha) {
+    async autenticar(credenciais: LoginDTO): Promise<{ status: number; data: AuthResponseDTO }> {
+        if (!credenciais?.email || !credenciais.senha) {
             return {
                 status: 400,
                 data: { auth: false, token: null, message: "Email e senha são obrigatórios" }
             };
         }
 
-        const usuario = await this.usuarioRepository.findByEmail(credenciais.email);
+        const usuario = await this.usuarioRepository.findByEmail(credenciais.email.trim().toLowerCase());
 
-        // Se o usuário não existir ou a conta estiver desativada
-        if (!usuario || usuario.situacao === false) {
-            return {
-                status: 401,
-                data: { auth: false, token: null, message: "Usuário e/ou senha incorretos" }
-            };
+        // Mesma mensagem para "usuário não existe" e "senha errada":
+        // assim ninguém descobre quais e-mails estão cadastrados.
+        const erroCredenciais = {
+            status: 401,
+            data: { auth: false, token: null, message: "Usuário e/ou senha incorretos" }
+        };
+
+        if (!usuario || usuario.situacao === false || !usuario.senha) {
+            return erroCredenciais;
         }
 
-        // Comparação de senha
-        // NOTA: Se no futuro utilizarem bcrypt, aqui entraria: await bcrypt.compare(senha, usuario.senha)
-        const senhaCorreta = usuario.senha === credenciais.senha;
-
+        // Compara a senha digitada com o hash guardado no banco
+        const senhaCorreta = await bcrypt.compare(credenciais.senha, usuario.senha);
         if (!senhaCorreta) {
-            return {
-                status: 401,
-                data: { auth: false, token: null, message: "Usuário e/ou senha incorretos" }
-            };
+            return erroCredenciais;
         }
 
-        // Geração do token
-        const token = this.generateToken(Number(usuario.id), usuario.nome, usuario.email, usuario.role);
+        const token = this.generateToken({
+            id: Number(usuario.id),
+            nome: usuario.nome,
+            email: usuario.email,
+            role: usuario.role,
+            idMedico: usuario.id_medico,
+            idPaciente: usuario.id_paciente
+        });
 
         return {
             status: 200,
@@ -64,7 +76,9 @@ export class AuthService {
                     nome: usuario.nome,
                     email: usuario.email,
                     role: usuario.role,
-                    situacao: usuario.situacao
+                    situacao: usuario.situacao,
+                    id_medico: usuario.id_medico,
+                    id_paciente: usuario.id_paciente
                 }
             }
         };
