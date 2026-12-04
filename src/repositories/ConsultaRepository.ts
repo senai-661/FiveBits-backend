@@ -51,13 +51,18 @@ export default class ConsultaRepository {
         ]);
     }
 
-    // Lista todas as consultas ativas com dados de paciente e médico
-    static async listarConsultas(): Promise<Array<ConsultaDTO>> {
+    /**
+     * Lista as consultas com dados de paciente e médico.
+     * O filtro limita à agenda de um médico ou às consultas de um paciente.
+     */
+    static async listarConsultas(filtro: { idMedico?: number; idPaciente?: number } = {}): Promise<Array<ConsultaDTO>> {
         const respostaBD = await database.query(`
             SELECT *
             FROM vw_consultas_detalhes
+            WHERE ($1::int IS NULL OR id_medico = $1)
+              AND ($2::int IS NULL OR id_paciente = $2)
             ORDER BY data_hora ASC, paciente_nome ASC;
-        `);
+        `, [filtro.idMedico ?? null, filtro.idPaciente ?? null]);
         return respostaBD.rows.map(linhaParaConsultaDTO);
     }
 
@@ -68,6 +73,15 @@ export default class ConsultaRepository {
             [idConsulta]
         );
         return respostaBD.rows[0] ? linhaParaConsultaDTO(respostaBD.rows[0]) : null;
+    }
+
+    // Verifica se o médico tem (ou teve) alguma consulta com o paciente
+    static async medicoAtendePaciente(idMedico: number, idPaciente: number): Promise<boolean> {
+        const resposta = await database.query(
+            `SELECT 1 FROM consulta WHERE id_medico = $1 AND id_paciente = $2 LIMIT 1;`,
+            [idMedico, idPaciente]
+        );
+        return (resposta.rowCount ?? 0) > 0;
     }
 
     static async existe(idConsulta: number): Promise<boolean> {

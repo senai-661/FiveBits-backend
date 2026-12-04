@@ -1,9 +1,14 @@
+# Faça o login em login.http (como ADMIN) e cole o token abaixo
+@token = COLE_O_TOKEN_AQUI
+
 ### Testar lista de médicos
 GET http://localhost:3333/api/medicos
+x-access-token: {{token}}
 Accept: application/json
 
 ### Testar criar médico
 POST http://localhost:3333/api/medicos
+x-access-token: {{token}}
 Content-Type: application/json
 
 {
@@ -17,10 +22,12 @@ Content-Type: application/json
 
 ### Testar buscar médico por ID
 GET http://localhost:3333/api/medicos/1
+x-access-token: {{token}}
 Accept: application/json
 
 ### Testar atualizar médico
 PUT http://localhost:3333/api/medicos/1
+x-access-token: {{token}}
 Content-Type: application/json
 
 {
@@ -34,4 +41,5 @@ Content-Type: application/json
 
 ### Testar deletar médico
 DELETE http://localhost:3333/api/medicos/1
+x-access-token: {{token}}
 Accept: application/json

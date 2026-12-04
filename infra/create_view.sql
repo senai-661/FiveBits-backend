@@ -56,7 +56,7 @@ WHERE c.situacao = TRUE;
 CREATE OR REPLACE VIEW vw_usuarios AS
 SELECT
     u.id_usuario AS id,
-    COALESCE(m.nome, p.nome) AS nome,
+    COALESCE(m.nome, p.nome, 'Administrador') AS nome,
     u.email,
     u.role,
     u.id_medico,
@@ -67,13 +67,16 @@ LEFT JOIN Medico m ON u.id_medico = m.id_medico
 LEFT JOIN Paciente p ON u.id_paciente = p.id_paciente;
 
 -- 5. View Específica para Autenticação (contém a coluna senha necessária para login)
+-- A coluna senha guarda o HASH bcrypt, nunca a senha pura.
 CREATE OR REPLACE VIEW vw_autenticacao AS
 SELECT
     u.id_usuario AS id,
-    COALESCE(m.nome, p.nome) AS nome,
+    COALESCE(m.nome, p.nome, 'Administrador') AS nome,
     u.email,
     u.senha,
     u.role,
+    u.id_medico,
+    u.id_paciente,
     u.situacao
 FROM Usuario u
 LEFT JOIN Medico m ON u.id_medico = m.id_medico

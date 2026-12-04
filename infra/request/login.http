@@ -1,0 +1,26 @@
+### Login como ADMIN (copie o "token" da resposta para a variável @token dos outros arquivos)
+POST http://localhost:3333/api/login
+Content-Type: application/json
+
+{
+  "email": "admin@medflow.com",
+  "senha": "Admin@123"
+}
+
+### Login como MÉDICO
+POST http://localhost:3333/api/login
+Content-Type: application/json
+
+{
+  "email": "rafael.moura@medflow.com",
+  "senha": "Medico@123"
+}
+
+### Login como PACIENTE
+POST http://localhost:3333/api/login
+Content-Type: application/json
+
+{
+  "email": "ana.beatriz@email.com",
+  "senha": "Paciente@123"
+}

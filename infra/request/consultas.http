@@ -1,37 +1,41 @@
-### Testar lista de consultas
-GET http://localhost:3333/api/consultas
-Accept: application/json
+# Faça o login em login.http e cole o token abaixo
+@token = COLE_O_TOKEN_AQUI
 
-### Testar criar consulta
+### Listar consultas (ADMIN vê todas, MÉDICO a própria agenda, PACIENTE as próprias)
+GET http://localhost:3333/api/consultas
+x-access-token: {{token}}
+
+### Agendar consulta (ADMIN ou PACIENTE). Data no futuro, formato ISO com fuso.
 POST http://localhost:3333/api/consultas
 Content-Type: application/json
+x-access-token: {{token}}
 
 {
-  "idPaciente": 1,
+  "idPaciente": 2,
   "idMedico": 1,
-  "dataHora": "2026-05-10T14:30:00",
+  "dataHora": "2027-05-10T14:30:00-03:00",
   "modalidade": "Pessoalmente",
   "triagemSintomas": "Consulta de rotina",
-  "status": "Confirmado"
+  "status": "Pendente"
 }
 
-### Testar buscar consulta por ID
+### Buscar consulta por ID
 GET http://localhost:3333/api/consultas/1
-Accept: application/json
+x-access-token: {{token}}
 
-### Testar atualizar consulta
+### Atualizar consulta (o paciente não muda; campos omitidos são mantidos)
 PUT http://localhost:3333/api/consultas/1
 Content-Type: application/json
+x-access-token: {{token}}
 
 {
-  "idPaciente": 1,
   "idMedico": 1,
-  "dataHora": "2026-05-10T15:00:00",
+  "dataHora": "2027-05-10T15:00:00-03:00",
   "modalidade": "Telemedicina",
-  "triagemSintomas": "Consulta de rotina - Alterada",
+  "triagemSintomas": "Consulta de rotina - alterada",
   "status": "Confirmado"
 }
 
-### Testar deletar consulta
+### Cancelar consulta
 DELETE http://localhost:3333/api/consultas/1
-Accept: application/json
+x-access-token: {{token}}
